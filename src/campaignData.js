@@ -1,0 +1,558 @@
+// Campaign world data. Faction names, leaders, town names, colors and places all live here.
+// Change the names freely; the map, labels, flags and panels read from this file.
+// Map layout: x grows east and z grows south. The realm is wide: settlements sit between
+// x -390..770 and z -575..320. The Sultanate of Sahra holds the far north-east desert.
+
+export const FACTIONS = {
+  grey: {
+    name: 'Kingdom of the Grey',
+    short: 'The Grey', // HUD nickname
+    leader: 'Owen Grayson',
+    color: '#b62d2a', // red
+    deep: '#1c1a1e', // black
+    trait: 'Strong steel',
+    good: 'wool', // trade good taken from its villages and war parties
+    flag: 'Red field with a black raven',
+    emblem: 'raven',
+  },
+  atland: {
+    name: 'Atland Kingdom',
+    short: 'Atland', // HUD nickname
+    leader: 'Poseidus Krakus',
+    color: '#6fb7e3', // light blue
+    deep: '#1f3f7a', // navy
+    trait: 'Archery',
+    good: 'fish',
+    // Future update: boat building and speed.
+    flag: 'Light blue and white field with a navy kraken',
+    emblem: 'kraken',
+  },
+  azarath: {
+    name: 'Kingdom of Azarath',
+    short: 'Azarath', // HUD nickname
+    leader: 'Trigosi Satini',
+    color: '#df7a24', // orange
+    deep: '#8d271b', // red
+    trait: 'Heavy weaponry',
+    good: 'ore',
+    flag: 'Orange field with a red volcano',
+    emblem: 'volcano',
+  },
+  sahra: {
+    name: 'Sultanate of Sahra',
+    short: 'Sahra', // HUD nickname
+    leader: 'Sultan Tariq Nadir',
+    color: '#8e5bb5', // purple
+    deep: '#3f2a5c', // deep plum
+    trait: 'Swift riders',
+    good: 'spice',
+    flag: 'Purple field with a gold sun',
+    emblem: 'sun',
+  },
+};
+
+export const PLAYER_FACTION = 'grey';
+
+export const PARTY = {
+  name: 'The Grey',
+  leader: 'Owen Grayson',
+  startTown: 'grey-city',
+  speed: 10, // map units per second
+  maxTroops: 200, // big armies: up to 200 soldiers ride with you
+  troopsPerFood: 5, // each day the troops eat 1 food per 5 soldiers (at least 1)
+};
+
+// Troops you can recruit in your own towns. Cost is in gold. Recruits are raw men and
+// women: train them at a training field and pick one of the three branches.
+export const TROOPS = {
+  foot: { name: 'Footman', plural: 'Footmen', cost: 20, desc: 'Spearmen and axemen who hold the line.' },
+  archer: { name: 'Archer', plural: 'Archers', cost: 30, desc: 'Bowmen who soften the foe before the clash. They carry a dagger for close fights.' },
+  rider: { name: 'Rider', plural: 'Riders', cost: 45, desc: 'Mounted warriors who break the enemy line.' },
+};
+export const RECRUIT = { name: 'Recruit', plural: 'Recruits', cost: 12, desc: 'Raw recruits. Train them at a training field and choose a branch.' };
+// Ranks in each branch. Every soldier starts as a recruit, then branches into infantry,
+// archery or cavalry, and can be trained up through four ranks.
+export const TROOP_BRANCHES = {
+  foot: {
+    name: 'Infantry', trainCost: 10,
+    ranks: [
+      { name: 'Footman', plural: 'Footmen' },
+      { name: 'Veteran Footman', plural: 'Veteran Footmen' },
+      { name: 'Man-at-Arms', plural: 'Men-at-Arms' },
+      { name: 'Grey Guard', plural: 'Grey Guard' },
+    ],
+  },
+  archer: {
+    name: 'Archers', trainCost: 16,
+    ranks: [
+      { name: 'Archer', plural: 'Archers' },
+      { name: 'Veteran Archer', plural: 'Veteran Archers' },
+      { name: 'Marksman', plural: 'Marksmen' },
+      { name: 'Master Bowman', plural: 'Master Bowmen' },
+    ],
+  },
+  rider: {
+    name: 'Cavalry', trainCost: 24,
+    ranks: [
+      { name: 'Rider', plural: 'Riders' },
+      { name: 'Veteran Rider', plural: 'Veteran Riders' },
+      { name: 'Lancer', plural: 'Lancers' },
+      { name: 'Knight', plural: 'Knights' },
+    ],
+  },
+};
+export const TRAINING_RULES = {
+  promoteCosts: [25, 55, 100], // gold to promote to rank 2, 3 and 4
+  rankDamageBonus: 0.07, // +7% soldier damage for each rank above the first
+};
+
+// Items. Weapons have four kinds of look: swords are balanced, axes and mauls hit harder
+// and knock foes back but swing slower, and spears reach farther. A bow shoots arrows from
+// afar instead: bonus = arrow damage share, swing = draw speed, range = shooting distance in
+// metres. Armor adds health and heavier armor slows your horse a little.
+// weapon: skill = the weapon skill it uses (onehand, twohand, polearm or archery),
+// bonus = damage share (0.3 = +30%), swing = swing speed, reach = extra reach in metres,
+// knock = knockback share. armor: bonus = health points, speed = horse speed share.
+// Goods have no bonus; sell them in your own towns for gold.
+export const ITEMS = {
+  iron_sword: { name: 'Iron Sword', type: 'weapon', skill: 'onehand', look: 'sword', value: 30, bonus: 0, swing: 1.0, reach: 0, knock: 1.0, desc: 'A plain rider’s sword. Balanced damage, speed and reach. One-handed.' },
+  iron_axe: { name: 'Iron Axe', type: 'weapon', skill: 'onehand', look: 'axe', value: 30, bonus: 0.35, swing: 0.85, reach: 0.05, knock: 1.4, desc: 'Axe. +35% damage and heavy knockback, but swings 15% slower. One-handed.' },
+  iron_spear: { name: 'Iron Spear', type: 'weapon', skill: 'polearm', look: 'spear', value: 30, bonus: 0.15, swing: 0.92, reach: 0.95, knock: 0.8, desc: 'Spear. +15% damage and 0.95 m more reach, so you strike before a sword can touch you. Polearm.' },
+  war_hammer: { name: 'War Hammer', type: 'weapon', skill: 'twohand', look: 'hammer', value: 35, bonus: 0.5, swing: 0.72, reach: 0.05, knock: 1.9, desc: 'Warhammer. +50% damage and huge knockback, but swings 28% slower. Two-handed.' },
+  hunting_bow: { name: 'Hunting Bow', type: 'weapon', skill: 'archery', look: 'bow', bow: true, value: 30, bonus: 0.2, swing: 1.0, range: 38, knock: 1.0, desc: 'Bow. Shoot arrows at foes from afar. Click a foe or press J to shoot; draws slower than a sword swings.' },
+  leather_jerkin: { name: 'Leather Jerkin', type: 'armor', value: 25, bonus: 10, speed: 1.0, desc: '+10 health. Light leather that does not slow your horse.' },
+  // Kingdom of the Grey: strong steel.
+  grey_steel: { name: 'Grey Steel Blade', type: 'weapon', skill: 'onehand', look: 'sword', value: 180, bonus: 0.3, swing: 1.0, reach: 0.1, knock: 1.05, desc: 'Sword. +30% damage and 0.1 m more reach. Forged in Grey City. One-handed.' },
+  grey_war_axe: { name: 'Grey War Axe', type: 'weapon', skill: 'onehand', look: 'axe', value: 230, bonus: 0.5, swing: 0.8, reach: 0.15, knock: 1.6, desc: 'Axe. +50% damage and heavy knockback, but swings 20% slower. One-handed.' },
+  grey_spear: { name: 'Grey Longspear', type: 'weapon', skill: 'polearm', look: 'spear', value: 170, bonus: 0.3, swing: 0.9, reach: 1.2, knock: 0.85, desc: 'Spear. +30% damage and 1.2 m more reach. A long ash shaft with a steel head, forged in Grey City. Polearm.' },
+  grey_hauberk: { name: 'Grey Hauberk', type: 'armor', value: 170, bonus: 28, speed: 0.98, desc: '+28 health. Chain mail that hardly slows your horse.' },
+  grey_plate: { name: 'Grey Plate', type: 'armor', value: 280, bonus: 45, speed: 0.93, desc: '+45 health. Strong steel plate. Your horse is 7% slower.' },
+  // Atland Kingdom: archery and light gear.
+  kraken_sabre: { name: 'Kraken Sabre', type: 'weapon', skill: 'onehand', look: 'sword', value: 200, bonus: 0.25, swing: 1.2, reach: 0.05, knock: 0.9, desc: 'Sabre. +25% damage and swings 20% faster. A curved blade from Atland. One-handed.' },
+  tide_spear: { name: 'Tide Spear', type: 'weapon', skill: 'polearm', look: 'spear', value: 210, bonus: 0.35, swing: 0.9, reach: 0.8, knock: 1.0, desc: 'Spear. +35% damage and 0.8 m more reach, but swings 10% slower. Polearm.' },
+  kraken_scale: { name: 'Kraken Scale', type: 'armor', value: 150, bonus: 22, speed: 1.0, desc: '+22 health. Light scales that do not slow your horse.' },
+  tidal_mail: { name: 'Tidal Mail', type: 'armor', value: 250, bonus: 35, speed: 0.98, desc: '+35 health. Light mail worn by Atland riders.' },
+  // Kingdom of Azarath: heavy weaponry.
+  volcano_maul: { name: 'Volcano Maul', type: 'weapon', skill: 'twohand', look: 'hammer', value: 280, bonus: 0.6, swing: 0.72, reach: 0.2, knock: 2.0, desc: 'Maul. +60% damage and huge knockback, but swings 28% slower. Two-handed.' },
+  ash_halberd: { name: 'Ash Halberd', type: 'weapon', skill: 'twohand', look: 'sword', value: 220, bonus: 0.4, swing: 0.88, reach: 0.5, knock: 1.2, desc: 'Halberd. +40% damage and 0.5 m more reach, but swings 12% slower. Two-handed.' },
+  cinder_mail: { name: 'Cinder Mail', type: 'armor', value: 230, bonus: 36, speed: 0.97, desc: '+36 health. Dark mail from the mountain forges.' },
+  ember_plate: { name: 'Ember Plate', type: 'armor', value: 360, bonus: 55, speed: 0.9, desc: '+55 health. Thick plate from Azarath. Your horse is 10% slower.' },
+  // Sultanate of Sahra: swift riders and desert steel.
+  scimitar: { name: 'Scimitar', type: 'weapon', skill: 'onehand', look: 'sword', value: 210, bonus: 0.3, swing: 1.15, reach: 0.05, knock: 0.95, desc: 'Sword. +30% damage and swings 15% faster. A curved blade from the desert. One-handed.' },
+  sand_lance: { name: 'Sand Lance', type: 'weapon', skill: 'polearm', look: 'spear', value: 220, bonus: 0.35, swing: 0.9, reach: 1.0, knock: 0.9, desc: 'Spear. +35% damage and 1.0 m more reach. A long rider’s lance from Sahra. Polearm.' },
+  dune_mail: { name: 'Dune Mail', type: 'armor', value: 200, bonus: 30, speed: 0.98, desc: '+30 health. Light mail under desert cloth.' },
+  sun_plate: { name: 'Sun Plate', type: 'armor', value: 320, bonus: 48, speed: 0.92, desc: '+48 health. Gilded plate from Qasr Sahra. Your horse is 8% slower.' },
+  fish: { name: 'Salted Fish', type: 'good', value: 26, desc: 'Atland’s trade good. Sell it in one of your towns.' },
+  ore: { name: 'Iron Ore', type: 'good', value: 34, desc: 'Azarath ore for the forges. Sell it in one of your towns.' },
+  wool: { name: 'Wool Bales', type: 'good', value: 22, desc: 'Grey wool, soft and warm. Sell it in one of your towns.' },
+  spice: { name: 'Desert Spice', type: 'good', value: 38, desc: 'Sahra’s trade good. Sell it in one of your towns.' },
+  relic: { name: 'Golden Icon', type: 'good', value: 140, desc: 'A prize from a captured capital. Sell it in one of your towns.' },
+};
+
+// Weapons the player can pick when a new campaign starts.
+export const START_WEAPON_CHOICES = ['iron_sword', 'iron_axe', 'iron_spear', 'war_hammer', 'hunting_bow'];
+
+// What your party starts with.
+export const START = {
+  gold: 260,
+  food: 30,
+  troops: { foot: 10, archer: 6, rider: 6 },
+  weapon: 'iron_sword',
+  armor: 'leather_jerkin',
+  inventory: [],
+};
+
+// Faction battle traits. meleeMul scales soldier melee damage; rangedMul scales arrow damage;
+// rangeMul scales bow range; riderMul scales mounted damage on top of meleeMul (Grey riders
+// and the player). The player's own weapon and armor come from ITEMS.
+export const FACTION_TRAITS = {
+  grey: { meleeMul: 1.1, riderMul: 1.3, rangedMul: 1.0, rangeMul: 1.0, desc: 'Grey soldiers hit 10% harder in melee. Grey riders and you hit 30% harder on top of that.' },
+  atland: { meleeMul: 1.0, rangedMul: 1.25, rangeMul: 1.15, desc: 'Atland archers shoot 25% harder and 15% farther.' },
+  azarath: { meleeMul: 1.2, rangedMul: 1.0, rangeMul: 1.0, desc: 'Azarath soldiers hit 20% harder in melee.' },
+  sahra: { meleeMul: 1.05, riderMul: 1.4, rangedMul: 1.0, rangeMul: 1.0, desc: 'Sahra riders hit 40% harder from the saddle.' },
+};
+
+// Enemy warbands that ride the map. Every warband has a captain who leads it in battle:
+// when the captain falls, that warband loses heart and starts to run.
+// Lords march to take back their own capital or Grey City; captains and raiders burn Grey
+// villages. ox and oz are where the warband musters, measured from its capital's centre.
+export const ENEMY_PARTIES = [
+  { id: 'poseidus', name: 'Poseidus Krakus', faction: 'atland', role: 'lord', captain: 'Poseidus Krakus', captainHp: 170, speed: 3.5, ox: 10.4, oz: 2.1, troops: { foot: 14, archer: 16, rider: 8 } },
+  { id: 'nikos', name: 'Captain Nikos', faction: 'atland', role: 'captain', captain: 'Captain Nikos', captainHp: 140, speed: 3.8, ox: 17.3, oz: 12.0, troops: { foot: 10, archer: 14, rider: 4 } },
+  { id: 'thaleia', name: 'Captain Thaleia', faction: 'atland', role: 'captain', captain: 'Captain Thaleia', captainHp: 140, speed: 3.9, ox: 2.3, oz: 15.8, troops: { foot: 8, archer: 12, rider: 6 } },
+  { id: 'atland-raiders', name: 'Atland Raiders', faction: 'atland', role: 'raider', captain: 'Captain Brannoc', captainHp: 110, speed: 4.4, ox: 16.5, oz: -5.3, troops: { foot: 8, archer: 8, rider: 2 } },
+  { id: 'trigosi', name: 'Trigosi Satini', faction: 'azarath', role: 'lord', captain: 'Trigosi Satini', captainHp: 170, speed: 3.2, ox: 10.4, oz: 2.1, troops: { foot: 22, archer: 6, rider: 10 } },
+  { id: 'vasko', name: 'Captain Vasko', faction: 'azarath', role: 'captain', captain: 'Captain Vasko', captainHp: 140, speed: 3.6, ox: 17.3, oz: 12.0, troops: { foot: 18, archer: 4, rider: 6 } },
+  { id: 'drago', name: 'Captain Drago', faction: 'azarath', role: 'captain', captain: 'Captain Drago', captainHp: 140, speed: 3.7, ox: 2.3, oz: 15.8, troops: { foot: 16, archer: 4, rider: 6 } },
+  { id: 'azarath-raiders', name: 'Azarath Raiders', faction: 'azarath', role: 'raider', captain: 'Captain Ulric', captainHp: 110, speed: 4.1, ox: 16.5, oz: -5.3, troops: { foot: 10, archer: 3, rider: 3 } },
+  { id: 'tariq', name: 'Sultan Tariq Nadir', faction: 'sahra', role: 'lord', captain: 'Sultan Tariq Nadir', captainHp: 170, speed: 3.6, ox: 10.4, oz: 2.1, troops: { foot: 14, archer: 8, rider: 18 } },
+  { id: 'rashid', name: 'Captain Rashid', faction: 'sahra', role: 'captain', captain: 'Captain Rashid', captainHp: 140, speed: 4.0, ox: 17.3, oz: 12.0, troops: { foot: 10, archer: 6, rider: 14 } },
+  { id: 'jamil', name: 'Captain Jamil', faction: 'sahra', role: 'captain', captain: 'Captain Jamil', captainHp: 140, speed: 4.1, ox: 2.3, oz: 15.8, troops: { foot: 12, archer: 6, rider: 10 } },
+  { id: 'sahra-raiders', name: 'Sahra Raiders', faction: 'sahra', role: 'raider', captain: 'Captain Hakim', captainHp: 110, speed: 4.6, ox: 16.5, oz: -5.3, troops: { foot: 6, archer: 4, rider: 8 } },
+];
+
+// Your own lords. King Owen Grayson's war parties ride out of Grey City to hunt the
+// kingdom's enemies. Each has his own host, captain and place on the map.
+export const PLAYER_LORDS = [
+  { id: 'noah', name: 'Lord Noah Cross', faction: 'grey', role: 'lord', captain: 'Lord Noah Cross', captainHp: 160, speed: 4.0, ox: 12.5, oz: 11.0, troops: { foot: 12, archer: 8, rider: 8 } },
+  { id: 'amin', name: 'Lord Amin Luma', faction: 'grey', role: 'lord', captain: 'Lord Amin Luma', captainHp: 160, speed: 4.1, ox: -12.5, oz: 11.0, troops: { foot: 14, archer: 6, rider: 6 } },
+];
+
+// The captain who leads the castle garrison of each capital.
+export const CAPITAL_CAPTAIN = { grey: 'Captain Aldric', atland: 'Captain Nereus', azarath: 'Captain Kael', sahra: 'Captain Zahir' };
+
+// Enemy forces for raids and sieges. Villages field a small militia; towns and capitals a garrison.
+export const VILLAGE_MILITIA = {
+  grey: { foot: 10, archer: 4, rider: 2 },
+  atland: { foot: 7, archer: 8, rider: 2 },
+  azarath: { foot: 12, archer: 3, rider: 2 },
+  sahra: { foot: 8, archer: 4, rider: 6 },
+};
+export const CAPITAL_GARRISON = {
+  grey: { foot: 18, archer: 12, rider: 10 },
+  atland: { foot: 24, archer: 28, rider: 10 },
+  azarath: { foot: 34, archer: 10, rider: 16 },
+  grey: { foot: 26, archer: 18, rider: 14 },
+  sahra: { foot: 28, archer: 12, rider: 22 },
+};
+// How many defenders of a castle can stand on the walls as archers (at most).
+export const WALL_ARCHER_MAX = 12;
+
+// Settlement income and militia. Tax is paid each day to the owner. A town's garrison is
+// large and grows every day; a village keeps only a few militia.
+export const SETTLEMENT_RULES = {
+  town: { tax: 25, garrison: 14, garrisonMax: 20, growDays: 1 },
+  village: { tax: 8, garrison: 3, garrisonMax: 6, growDays: 3 },
+};
+export const RAID_RECOVERY_DAYS = 2; // a raided village pays no tax and cannot be raided again until it recovers
+export const ENEMY_SIEGE_DAYS = 4; // days a lord camps outside a town before he storms it
+// Days a rival lord musters at home before he rides to war at the start of a campaign.
+export const LORD_MUSTER_DAYS = 6;
+// War parties this close to a capital ride to aid its garrison when it is attacked.
+export const CAPITAL_AID_RANGE = 140;
+
+// Town contracts. Every town you own posts work for you: break a war party, raid a village,
+// or bring goods to the town. Rewards are in gold, and offers run out after a few days.
+export const CONTRACT_RULES = {
+  maxActive: 3,
+  offersPerTown: 3,
+  daysMin: 5,
+  daysMax: 8,
+  bounty: { raider: [70, 95], captain: [110, 145], lord: [190, 230] },
+  raid: [60, 95],
+  deliverGoods: ['fish', 'ore', 'spice'], // goods taken from enemy villages
+  deliverMin: 2,
+  deliverMax: 3,
+  deliverBonusMin: 30,
+  deliverBonusMax: 60,
+};
+
+// Royal quests of King Owen Grayson. Each one pays gold the first time you do it.
+export const ROYAL_QUESTS = [
+  { id: 'raid', title: 'First Blood', desc: 'Raid one enemy village.', reward: 80 },
+  { id: 'warband', title: 'Break Their Host', desc: 'Defeat one enemy war party in battle.', reward: 140 },
+  { id: 'capital', title: 'Take Their Seat', desc: 'Storm one rival capital.', reward: 300 },
+  { id: 'peace', title: 'Word of Peace', desc: 'Make peace with one rival kingdom.', reward: 120 },
+];
+
+// Results of battle, in the style of Mount & Blade. Fallen soldiers may be only wounded,
+// beaten enemies can be taken prisoner, and a defeated rival lord or captain is held in
+// your party until you ransom him or lock him in the dungeon of your capital.
+export const PRISONER_GOLD = 12; // gold for each captured soldier sold in one of your towns
+export const WOUNDED_HEAL_SHARE = 0.34; // share of your wounded who return to the ranks each day
+// Gold to ransom a captured rival leader early. Every enemy warband has a leader:
+// a lord (king) or a captain.
+export const LORD_RANSOM = {
+  poseidus: 240, trigosi: 260, tariq: 260,
+  nikos: 160, thaleia: 160, vasko: 160, drago: 160, rashid: 160, jamil: 160,
+  'atland-raiders': 110, 'azarath-raiders': 110, 'sahra-raiders': 110,
+};
+export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match your party, up to this many
+
+// Diplomacy with the rival kingdoms. Each kingdom is at war, at peace or allied with
+// the Grey. All four kingdoms start at peace with each other. The player can declare war;
+// a rival king can also try to break the peace by raiding a Grey village. Favour runs from
+// -100 to 100: gifts and won battles raise it, raids lower it.
+export const DIP_FACTIONS = ['atland', 'azarath', 'sahra'];
+// Relations between the rival kingdoms themselves. Each pair is at war, at peace or
+// allied. A pair at war fights: their war parties hunt each other, skirmish on the map and
+// raid each other's villages. Favour between a pair runs from -100 to 100.
+export const RIVAL_DIPLOMACY_RULES = {
+  startRelations: { 'atland|azarath': -25, 'atland|sahra': 15, 'azarath|sahra': -10 },
+  minRelation: -100,
+  maxRelation: 100,
+  incidentChance: 0.28, // chance each day of peace that an incident lowers the pair's favour by 2
+  tradeChance: 0.25, // chance each day of peace that trade raises the pair's favour by 1
+  warNeed: -32, // a pair whose favour falls to this may go to war
+  warMinDays: 3, // days of peace before a king may declare war on a rival
+  warChance: 0.30, // chance each day that a pair at low favour goes to war
+  warDrift: 2, // favour gained each day of war as both sides tire of it
+  peaceWarDays: 4, // days of war before kings will hear of peace
+  peaceChance: 0.16, // base chance each day after that of making peace
+  peaceChanceStep: 0.05, // extra peace chance for each day of war beyond peaceWarDays
+  allianceNeed: 60, // favour needed before two rivals swear an alliance
+  allianceChance: 0.12, // chance each day that a pair at high favour swears an alliance
+  allyBreakFavour: 20, // an alliance ends if favour falls below this
+  allyBreakChance: 0.15, // chance each day that a cold alliance is dissolved
+  raidLoss: 6, // favour lost between a pair when one raids the other's village
+  skirmishLoss: 2, // favour lost between a pair after a skirmish
+};
+export const DIPLOMACY_RULES = {
+  startRelation: -10,
+  minRelation: -100,
+  maxRelation: 100,
+  giftCost: 50, // gold for a gift
+  giftGain: 8, // favour from a gift (one gift per day to each kingdom)
+  peaceNeed: 10, // favour needed before a kingdom will hear a peace offer
+  peaceTribute: 60, // gold paid for peace
+  allianceNeed: 45, // favour needed before a kingdom at peace will swear an alliance
+  allianceTribute: 150, // gold paid for an alliance
+  allyAnger: 25, // favour lost by the other kingdom when you ally with its old enemy
+  peaceDrift: 1, // favour gained each day at peace
+  warVictoryGain: 5, // favour gained when you beat their war party or castle defence
+  warDefeatLoss: 4, // favour lost when they beat you
+  raidLoss: 8, // favour lost when you raid their village
+  raidFailLoss: 3, // favour lost when a raid on them fails
+  imprisonLoss: 8, // favour lost when you lock their leader in your dungeon
+  ransomGain: 6, // favour gained when you ransom their leader
+  kingRaidMinDays: 3, // days of peace before a rival king may try a raid
+  kingRaidChance: 0.35, // chance each day that a king with low favour sends a raid
+  kingRaidMaxFavour: 20, // a king only tries a raid while favour is at or below this
+  kingRaidLoss: 25, // favour lost by the Grey when a king breaks the peace
+};
+
+// Skills you raise with skill points earned from experience. Each rank has the listed effect.
+// The four weapon skills match the `skill` field on weapon items. Only the skill that
+// matches the weapon in your hand adds damage; the others wait for you to equip that kind.
+export const SKILLS = {
+  onehand: { name: 'One-Handed', desc: '+8% damage with swords, sabres and axes per rank.' },
+  twohand: { name: 'Two-Handed', desc: '+8% damage with war hammers, mauls and halberds per rank.' },
+  polearm: { name: 'Polearms', desc: '+8% damage with spears and lances per rank.' },
+  archery: { name: 'Archery', desc: '+8% bow arrow damage per rank.' },
+  strength: { name: 'Strength', desc: '+12 health in battle per rank.' },
+  riding: { name: 'Riding', desc: '+4% horse speed per rank.' },
+  leadership: { name: 'Leadership', desc: '+10 soldiers in your party per rank.' },
+  tactics: { name: 'Tactics', desc: '+5% damage for your soldiers per rank.' },
+  steward: { name: 'Steward', desc: '+10% taxes from your settlements per rank.' },
+  barter: { name: 'Barter', desc: 'Gear costs 5% less and goods sell for 5% more in your towns per rank.' },
+  scavenger: { name: 'Scavenger', desc: '+10% loot gold from battles and raids per rank.' },
+  surgeon: { name: 'Field Surgeon', desc: 'Half your fallen men are only wounded, plus 6 in 100 more per rank.' },
+  pathfinder: { name: 'Pathfinder', desc: '+6% travel speed on the campaign map per rank.' },
+};
+export const SKILL_MAX_RANK = 5;
+
+// Courtship of a rival kingdom's noble daughter. A courtship gift or a visit raises
+// courtship; a high enough courtship wins her hand. Marriage raises the kingdom's favour
+// and makes peace and alliance easier to agree.
+export const COURTS = {
+  atland: { lady: 'Lady Thalassa Krakus', kin: 'daughter of Poseidus Krakus' },
+  azarath: { lady: 'Lady Vespera Satini', kin: 'daughter of Trigosi Satini' },
+  sahra: { lady: 'Lady Amira Nadir', kin: 'daughter of Sultan Tariq Nadir' },
+};
+export const COURTSHIP_RULES = {
+  giftCost: 30, // gold for a courtship gift
+  giftGain: 8, // courtship from a gift (one a day)
+  giftFavour: 2, // kingdom favour from a courtship gift
+  visitCost: 10, // gold for a visit (one a day)
+  visitGain: 6, // courtship from a visit
+  marryNeed: 60, // courtship needed before she will hear a proposal
+  marryTribute: 100, // gold paid as a dowry
+  marryRelation: 20, // kingdom favour gained by the marriage
+  marriedPeaceNeed: 0, // a married kingdom will hear of peace at any favour
+  marriedAllianceNeed: 30, // and an alliance at this favour instead of the normal need
+  marriedDriftBonus: 1, // extra favour each day of peace while married
+  warBreakLoss: 30, // favour lost when you declare war on your wife's kingdom and she leaves you
+  warStayNeed: 70, // if courtship is this high when war is declared on her homeland, she stays loyal
+};
+
+// Courier letters. Every named lord, lady, king, captain and castle captain can write and
+// receive letters through the courier service. A letter takes a day to reach its reader,
+// and a reply takes a day to ride back.
+export const LETTER_CHARACTERS = {
+  // Your own lords and the captain of Grey City.
+  noah: { name: 'Lord Noah Cross', title: 'Lord of the Grey', faction: 'grey', role: 'lord' },
+  amin: { name: 'Lord Amin Luma', title: 'Lord of the Grey', faction: 'grey', role: 'lord' },
+  aldric: { name: 'Captain Aldric', title: 'Captain of Grey City', faction: 'grey', role: 'keep', capitalId: 'grey-city' },
+  // Atland.
+  poseidus: { name: 'Poseidus Krakus', title: 'King of Atland', faction: 'atland', role: 'king' },
+  thalassa: { name: 'Lady Thalassa Krakus', title: 'Daughter of Atland', faction: 'atland', role: 'lady', court: 'atland' },
+  nikos: { name: 'Captain Nikos', title: 'Captain of Atland', faction: 'atland', role: 'captain' },
+  thaleia: { name: 'Captain Thaleia', title: 'Captain of Atland', faction: 'atland', role: 'captain' },
+  brannoc: { name: 'Captain Brannoc', title: 'Raider of Atland', faction: 'atland', role: 'captain' },
+  nereus: { name: 'Captain Nereus', title: 'Captain of Atlandus', faction: 'atland', role: 'keep', capitalId: 'atlandus' },
+  // Azarath.
+  trigosi: { name: 'Trigosi Satini', title: 'King of Azarath', faction: 'azarath', role: 'king' },
+  vespera: { name: 'Lady Vespera Satini', title: 'Daughter of Azarath', faction: 'azarath', role: 'lady', court: 'azarath' },
+  vasko: { name: 'Captain Vasko', title: 'Captain of Azarath', faction: 'azarath', role: 'captain' },
+  drago: { name: 'Captain Drago', title: 'Captain of Azarath', faction: 'azarath', role: 'captain' },
+  ulric: { name: 'Captain Ulric', title: 'Raider of Azarath', faction: 'azarath', role: 'captain' },
+  kael: { name: 'Captain Kael', title: 'Captain of Azarath', faction: 'azarath', role: 'keep', capitalId: 'azarath' },
+  // Sahra.
+  tariq: { name: 'Sultan Tariq Nadir', title: 'Sultan of Sahra', faction: 'sahra', role: 'king' },
+  amira: { name: 'Lady Amira Nadir', title: 'Daughter of Sahra', faction: 'sahra', role: 'lady', court: 'sahra' },
+  rashid: { name: 'Captain Rashid', title: 'Captain of Sahra', faction: 'sahra', role: 'captain' },
+  jamil: { name: 'Captain Jamil', title: 'Captain of Sahra', faction: 'sahra', role: 'captain' },
+  hakim: { name: 'Captain Hakim', title: 'Raider of Sahra', faction: 'sahra', role: 'captain' },
+  zahir: { name: 'Captain Zahir', title: 'Captain of Qasr Sahra', faction: 'sahra', role: 'keep', capitalId: 'qasr-sahra' },
+};
+export const LETTER_RULES = {
+  postage: 2, // gold the courier asks to carry one letter
+  travelDays: 1, // days a letter takes to reach its reader
+  replyDays: 1, // days a reply takes to come back
+  maxLetters: 60, // most letters kept in the courier bag
+  greetingFavour: 1, // favour gained by a courteous letter to a rival captain or king (once a day per kingdom)
+  greetingCourt: 1, // courtship gained by a courting letter to a lady (once a day per lady)
+  ladyLetterGain: 2, // courtship gained when you answer a lady's letter
+  offerDays: 5, // days a letter that offers peace talks or an alliance stays open
+  offerEvery: 4, // days before a rival king writes again about peace or an alliance
+};
+
+// Ways to storm a walled town. Each takes a different number of days to build. While the
+// camp is building, your lords may ride to join the siege and the enemy's war parties may
+// ride to defend the castle.
+export const SIEGE_METHODS = {
+  ram: { name: 'Battering Ram', short: 'Ram', days: 1, desc: 'Fastest to build. The ram rolls up to the gate and smashes it open.' },
+  catapult: { name: 'Catapult', short: 'Catapult', days: 2, desc: 'Takes two days. The catapult batters a gap in the castle wall before the assault.' },
+  ramp: { name: 'Siege Ramp', short: 'Ramp', days: 3, desc: 'Slowest to build. Your men must wheel the ramp to the wall and defend it on the way.' },
+};
+
+// A village granted to one of your lords is his to tax and care for. In return his war
+// party grows a little each day, up to a cap for each village he holds.
+export const FIEF_RULES = {
+  troopsPerDay: 1, // soldiers the lord gains each day for each village he holds
+  troopsCap: 12, // most extra soldiers each village can give his party
+};
+
+// The map is spread out wide. Settlement positions are multiplied by MAP_SPREAD, so the
+// roads, labels and war parties all move outward with the land.
+export const MAP_SPREAD = 1.6;
+
+// kind: 'town' has a keep and walls; 'village' is a small hamlet.
+// The four capitals have capital: true. The old villages are now walled cities.
+// market: gear sold in that town (only while you own it). lootGood: goods you take from raids.
+const BASE_SETTLEMENTS = [
+  // Kingdom of the Grey: west and south-west.
+  { id: 'grey-city', name: 'Grey City', kind: 'town', capital: true, faction: 'grey', x: -100, z: 120, market: ['grey_steel', 'grey_war_axe', 'grey_spear', 'grey_hauberk', 'grey_plate', 'iron_spear'], lootGood: 'wool', desc: 'Capital of the Kingdom of the Grey. Owen Grayson rules from the keep beneath the raven banner.' },
+  { id: 'rockford', name: 'Rockford', kind: 'town', faction: 'grey', x: -330, z: 280, market: ['iron_spear', 'leather_jerkin'], lootGood: 'wool', desc: 'A walled city on the western road, known for sturdy ploughs and its stone market hall.' },
+  { id: 'tempe', name: 'Tempe', kind: 'town', faction: 'grey', x: -390, z: 70, market: ['iron_spear'], lootGood: 'wool', desc: 'A quiet walled city on the western downs.' },
+  { id: 'portland', name: 'Portland', kind: 'town', faction: 'grey', x: -230, z: 85, market: ['iron_sword', 'iron_axe'], lootGood: 'wool', desc: 'A market city where Grey riders water their horses.' },
+  { id: 'byron', name: 'Byron', kind: 'town', faction: 'grey', x: -240, z: 190, market: ['grey_spear', 'grey_hauberk'], lootGood: 'wool', desc: 'A city of smiths whose forges temper strong steel for the kingdom.' },
+  { id: 'winnebago', name: 'Winnebago', kind: 'town', faction: 'grey', x: -120, z: 310, market: ['iron_axe', 'leather_jerkin'], lootGood: 'wool', desc: 'A southern walled city of herders and grain growers.' },
+  { id: 'ashby', name: 'Ashby', kind: 'village', faction: 'grey', x: -350, z: 160, lootGood: 'wool', desc: 'A village of charcoal burners and sheep folds.' },
+  { id: 'millbrook', name: 'Millbrook', kind: 'village', faction: 'grey', x: -40, z: 235, lootGood: 'wool', desc: 'A village beside a slow mill stream.' },
+  { id: 'dunmere', name: 'Dunmere', kind: 'village', faction: 'grey', x: -240, z: 315, lootGood: 'wool', desc: 'A village of fowlers and reed cutters on the southern marsh.' },
+
+  // Atland Kingdom: east and south-east, along the sea.
+  { id: 'atlandus', name: 'Atlandus', kind: 'town', capital: true, faction: 'atland', x: 260, z: 100, market: ['kraken_sabre', 'tide_spear', 'kraken_scale', 'tidal_mail'], lootGood: 'fish', desc: 'Capital of Atland Kingdom. Poseidus Krakus rules from its high halls above the bay. A wide moat and a long bridge guard its gate.' },
+  { id: 'nabooki', name: 'Nabooki', kind: 'town', faction: 'atland', x: 80, z: 270, market: ['hunting_bow', 'leather_jerkin'], lootGood: 'fish', desc: 'A walled city of archers and fletchers in the southern fields.' },
+  { id: 'valrha', name: 'Valrha', kind: 'town', faction: 'atland', x: 280, z: 300, market: ['kraken_sabre'], lootGood: 'fish', desc: 'A southern walled city of weavers and net menders.' },
+  { id: 'lantis', name: 'Lantis', kind: 'town', faction: 'atland', x: 100, z: 20, market: ['iron_spear', 'hunting_bow'], lootGood: 'fish', desc: 'A city of bowyers in the green heart of Atland.' },
+  { id: 'port-blackwater', name: 'Port Blackwater', kind: 'town', faction: 'atland', x: 400, z: 170, market: ['tidal_mail', 'tide_spear'], lootGood: 'fish', desc: 'Atland’s walled port on the eastern sea. Fishers and bowmen gather here.' },
+  { id: 'aquari', name: 'Aquari', kind: 'town', faction: 'atland', x: 370, z: -60, market: ['kraken_scale'], lootGood: 'fish', desc: 'A walled city of fishers and skiffs on the northern shore.' },
+  { id: 'fennwick', name: 'Fennwick', kind: 'village', faction: 'atland', x: 190, z: 190, lootGood: 'fish', desc: 'A village of reed cutters and eel fishers.' },
+  { id: 'saltmere', name: 'Saltmere', kind: 'village', faction: 'atland', x: 420, z: 40, lootGood: 'fish', desc: 'A village of salt pans on the eastern coast.' },
+  { id: 'thornby', name: 'Thornby', kind: 'village', faction: 'atland', x: 170, z: 320, lootGood: 'fish', desc: 'A village of hedgers and net weavers.' },
+
+  // Kingdom of Azarath: north, on the slopes below the mountains. Its border towns sit
+  // well north, leaving a wide stretch of open land between Azarath and the Grey.
+  { id: 'azarath', name: 'Azarath', kind: 'town', capital: true, faction: 'azarath', x: 0, z: -260, market: ['volcano_maul', 'ash_halberd', 'cinder_mail', 'ember_plate'], lootGood: 'ore', desc: 'Capital of the Kingdom of Azarath. Trigosi Satini arms his hosts with heavy weapons from the mountain forges. A steep climb leads up to its gate.' },
+  { id: 'mordu', name: 'Mordu', kind: 'town', faction: 'azarath', x: -230, z: -290, market: ['ash_halberd', 'iron_spear'], lootGood: 'ore', desc: 'A hard mountain city of miners and smiths.' },
+  { id: 'mustafall', name: 'Mustafall', kind: 'town', faction: 'azarath', x: 230, z: -285, market: ['volcano_maul'], lootGood: 'ore', desc: 'A walled city of quarries and sled roads in the far north.' },
+  { id: 'black-hill', name: 'Black Hill', kind: 'town', faction: 'azarath', x: -390, z: -205, market: ['cinder_mail', 'iron_axe'], lootGood: 'ore', desc: 'A dark walled city on the western moors.' },
+  { id: 'scortch-valley', name: 'Scortch Valley', kind: 'town', faction: 'azarath', x: 60, z: -170, market: ['iron_spear', 'leather_jerkin'], lootGood: 'ore', desc: 'A dry valley city whose forges burn hot day and night.' },
+  { id: 'underland', name: 'Underland', kind: 'town', faction: 'azarath', x: -180, z: -175, market: ['ember_plate'], lootGood: 'ore', desc: 'A walled city in the low hills below Azarath.' },
+  { id: 'cinderwatch', name: 'Cinderwatch', kind: 'village', faction: 'azarath', x: -60, z: -220, lootGood: 'ore', desc: 'A village of charcoal burners on the road below the castle.' },
+  { id: 'grimhold', name: 'Grimhold', kind: 'village', faction: 'azarath', x: 140, z: -210, lootGood: 'ore', desc: 'A village of stonecutters and rope makers.' },
+  { id: 'ashfall', name: 'Ashfall', kind: 'village', faction: 'azarath', x: -330, z: -260, lootGood: 'ore', desc: 'A village of tanners and ash gatherers in the far hills.' },
+
+  // Sultanate of Sahra: the far north-east, where the green land gives way to the desert.
+  { id: 'qasr-sahra', name: 'Qasr Sahra', kind: 'town', capital: true, faction: 'sahra', x: 640, z: -470, market: ['scimitar', 'sand_lance', 'dune_mail', 'sun_plate'], lootGood: 'spice', desc: 'Capital of the Sultanate of Sahra. Sultan Tariq Nadir rules from a palace of pale stone above the oasis. His riders are the fastest in the realm.' },
+  { id: 'zubayr', name: 'Zubayr', kind: 'town', faction: 'sahra', x: 470, z: -520, market: ['dune_mail', 'iron_spear'], lootGood: 'spice', desc: 'A walled desert city of well diggers and camel traders on the north-west road.' },
+  { id: 'miraaj', name: 'Miraaj', kind: 'town', faction: 'sahra', x: 480, z: -365, market: ['scimitar', 'hunting_bow'], lootGood: 'spice', desc: 'A walled market city at the western gate of the desert, where caravans rest.' },
+  { id: 'tadmor', name: 'Tadmor', kind: 'town', faction: 'sahra', x: 690, z: -330, market: ['sand_lance', 'dune_mail'], lootGood: 'spice', desc: 'A southern desert city of horse breeders and saddle makers.' },
+  { id: 'dunesend', name: 'Dunesend', kind: 'town', faction: 'sahra', x: 770, z: -505, market: ['sun_plate', 'scimitar'], lootGood: 'spice', desc: 'The last walled city before the eastern dunes, home to the Sultan’s swiftest riders.' },
+  { id: 'khalis', name: 'Khalis', kind: 'village', faction: 'sahra', x: 545, z: -575, lootGood: 'spice', desc: 'A village of spice growers beside a spring in the northern sands.' },
+  { id: 'sabbah', name: 'Sabbah', kind: 'village', faction: 'sahra', x: 750, z: -410, lootGood: 'spice', desc: 'A village of weavers and dyers in the eastern dunes.' },
+  { id: 'qanaf', name: 'Qanaf', kind: 'village', faction: 'sahra', x: 600, z: -345, lootGood: 'spice', desc: 'A village of herdsmen on the road south of the palace.' },
+];
+export const SETTLEMENTS = BASE_SETTLEMENTS.map((s) => ({ ...s, x: Math.round(s.x * MAP_SPREAD), z: Math.round(s.z * MAP_SPREAD) }));
+
+// Roads between settlements. They are drawn as curved tracks and help avoid trees.
+export const ROADS = [
+  // Grey lands
+  ['grey-city', 'rockford'],
+  ['grey-city', 'portland'],
+  ['grey-city', 'byron'],
+  ['grey-city', 'winnebago'],
+  ['grey-city', 'ashby'],
+  ['grey-city', 'millbrook'],
+  ['ashby', 'rockford'],
+  ['ashby', 'tempe'],
+  ['tempe', 'portland'],
+  ['byron', 'winnebago'],
+  ['byron', 'dunmere'],
+  ['winnebago', 'dunmere'],
+  ['rockford', 'dunmere'],
+  ['dunmere', 'millbrook'],
+  ['byron', 'portland'],
+  ['portland', 'winnebago'],
+  // Atland lands
+  ['atlandus', 'nabooki'],
+  ['atlandus', 'valrha'],
+  ['atlandus', 'lantis'],
+  ['atlandus', 'port-blackwater'],
+  ['atlandus', 'aquari'],
+  ['port-blackwater', 'valrha'],
+  ['port-blackwater', 'aquari'],
+  ['port-blackwater', 'saltmere'],
+  ['aquari', 'saltmere'],
+  ['nabooki', 'fennwick'],
+  ['fennwick', 'thornby'],
+  ['thornby', 'valrha'],
+  ['fennwick', 'lantis'],
+  ['fennwick', 'atlandus'],
+  // Azarath lands
+  ['azarath', 'mordu'],
+  ['azarath', 'mustafall'],
+  ['azarath', 'black-hill'],
+  ['azarath', 'underland'],
+  ['azarath', 'scortch-valley'],
+  ['azarath', 'cinderwatch'],
+  ['azarath', 'grimhold'],
+  ['mordu', 'black-hill'],
+  ['mordu', 'ashfall'],
+  ['mustafall', 'grimhold'],
+  ['mustafall', 'scortch-valley'],
+  ['cinderwatch', 'underland'],
+  ['cinderwatch', 'scortch-valley'],
+  ['grimhold', 'scortch-valley'],
+  ['underland', 'black-hill'],
+  ['ashfall', 'black-hill'],
+  // Sahra lands
+  ['qasr-sahra', 'zubayr'],
+  ['qasr-sahra', 'miraaj'],
+  ['qasr-sahra', 'tadmor'],
+  ['qasr-sahra', 'dunesend'],
+  ['qasr-sahra', 'khalis'],
+  ['qasr-sahra', 'qanaf'],
+  ['tadmor', 'dunesend'],
+  ['tadmor', 'sabbah'],
+  ['dunesend', 'sabbah'],
+  ['zubayr', 'khalis'],
+  ['miraaj', 'qanaf'],
+  ['miraaj', 'tadmor'],
+  // Border roads between the four realms
+  ['grey-city', 'azarath'],
+  ['grey-city', 'atlandus'],
+  ['tempe', 'black-hill'],
+  ['portland', 'underland'],
+  ['scortch-valley', 'lantis'],
+  ['mustafall', 'aquari'],
+  ['winnebago', 'nabooki'],
+  ['millbrook', 'fennwick'],
+  ['thornby', 'winnebago'],
+  ['miraaj', 'aquari'],
+  ['miraaj', 'mustafall'],
+  ['zubayr', 'mustafall'],
+  ['tadmor', 'saltmere'],
+];

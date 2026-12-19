@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Ironfield Arena</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23231910'/%3E%3Cpath d='M7 23 L16 6 L25 23 Z' fill='%23e2b962'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="stage">
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden">
+      <div id="topbar">
+        <div class="team team-blue">
+          <span class="team-count" id="blue-count">30</span>
+          <div class="team-info">
+            <span class="team-name">The Grey</span>
+            <div class="team-bar"><i id="blue-bar"></i></div>
+          </div>
+        </div>
+        <div id="clock">0:00</div>
+        <div class="team team-red">
+          <div class="team-info">
+            <span class="team-name" id="red-name">Atland</span>
+            <div class="team-bar"><i id="red-bar"></i></div>
+            <div class="cap-row" id="cap-row">
+              <span class="cap-label" id="cap-label">Captain</span>
+              <span class="cap-bar"><i id="cap-fill"></i></span>
+            </div>
+          </div>
+          <span class="team-count" id="red-count">30</span>
+        </div>
+      </div>
+
+      <div id="siege-note" class="hidden">
+        <span id="siege-text">Siege</span>
+        <span class="gate-bar"><i id="gate-fill"></i></span>
+      </div>
+
+      <div id="downed-note" class="hidden"><span id="downed-text">You have fallen — your men fight on</span></div>
+
+      <div id="player-panel">
+        <div class="panel-label">Vitality <span id="hp-num">100</span></div>
+        <div class="panel-bar hp-bar"><i id="hp-fill"></i></div>
+        <div class="panel-label small" id="speed-label">Gallop</div>
+        <div class="panel-bar speed-bar"><i id="gallop-fill"></i></div>
+        <div class="panel-label small"><span id="horse-label">Horse</span> <span id="horse-num">120</span></div>
+        <div class="panel-bar horse-bar"><i id="horse-fill"></i></div>
+      </div>
+
+      <div id="score-panel">
+        <div class="panel-label">Foes felled</div>
+        <div id="kills">0</div>
+      </div>
+
+      <div id="command-bar" aria-label="Troop orders">
+        <div id="squad-bar" role="group" aria-label="Squad">
+          <button class="cmd-btn squad-btn sel" data-squad="all"><kbd>4</kbd><span>All</span></button>
+          <button class="cmd-btn squad-btn" data-squad="riders"><kbd>5</kbd><span>Riders</span></button>
+          <button class="cmd-btn squad-btn" data-squad="foot"><kbd>6</kbd><span>Infantry</span></button>
+          <button class="cmd-btn squad-btn" data-squad="archers"><kbd>7</kbd><span>Archers</span></button>
+        </div>
+        <div id="order-bar" role="group" aria-label="Order">
+          <button class="cmd-btn" data-cmd="charge"><kbd>1</kbd><span>Charge</span></button>
+          <button class="cmd-btn" data-cmd="follow"><kbd>2</kbd><span>Follow</span></button>
+          <button class="cmd-btn" data-cmd="line"><kbd>3</kbd><span>Line up</span></button>
+          <button class="cmd-btn" data-move="forward"><kbd>Q</kbd><span>Advance</span></button>
+          <button class="cmd-btn" data-move="back"><kbd>E</kbd><span>Back</span></button>
+        </div>
+      </div>
+
+      <div id="feed"></div>
+      <div id="banner"></div>
+      <div id="hitmarker"></div>
+      <div id="vignette"></div>
+
+      <div id="hint">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> ride</span>
+        <span><kbd>Mouse</kbd> look</span>
+        <span><kbd>Left click</kbd> strike what you tap</span>
+        <span><kbd>J</kbd> strike nearest foe</span>
+        <span><kbd>Right click</kbd> / <kbd>K</kbd> shield</span>
+        <span><kbd>Space</kbd> jump</span>
+        <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> orders</span>
+        <span><kbd>Q</kbd><kbd>E</kbd> 10 paces</span>
+        <span><kbd>4</kbd><kbd>5</kbd><kbd>6</kbd><kbd>7</kbd> squad</span>
+        <span><kbd>Esc</kbd> pause</span>
+      </div>
+
+      <button id="pause-btn" aria-label="Pause"><i></i><i></i></button>
+
+      <div id="touch-controls">
+        <div id="stick-zone" aria-hidden="true">
+          <div id="stick-base"><div id="stick-knob"></div></div>
+        </div>
+        <div id="touch-actions">
+          <button id="btn-jump" class="tbtn tbtn-jump" aria-label="Jump">Jump</button>
+          <button id="btn-block" class="tbtn tbtn-block" aria-label="Shield">Shield</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="campaign-hud" class="hidden">
+      <div id="camp-labels"></div>
+      <div id="camp-where" class="camp-chip">
+        <span id="camp-party">The Grey</span>
+        <span id="camp-status">On the open road</span>
+        <span id="camp-res">260 gold · 26 food · 18 troops</span>
+      </div>
+      <div id="camp-clock" class="camp-chip">
+        <span id="camp-day">Day 1</span>
+        <span id="camp-phase">Morning</span>
+      </div>
+      <div id="camp-alert" class="hidden"></div>
+      <div id="camp-topright">
+        <div id="camp-zoom-btns">
+          <button id="camp-zoom-out" class="camp-menu-btn zoom-btn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+          <button id="camp-zoom-in" class="camp-menu-btn zoom-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
+        <button id="camp-pause-btn" class="camp-menu-btn" type="button">Pause</button>
+        <button id="camp-courier-btn" class="camp-menu-btn" type="button">Courier</button>
+        <button id="camp-party-btn" class="camp-menu-btn" type="button">Party</button>
+        <button id="camp-diplomacy-btn" class="camp-menu-btn" type="button">Diplomacy</button>
+        <button id="camp-menu-btn" class="camp-menu-btn" type="button">Menu</button>
+      </div>
+      <div id="camp-toast"></div>
+      <div id="camp-legend"></div>
+      <div id="camp-hint">
+        <span class="kbd-note">Click the ground or a settlement to ride there. Click your captains to give orders. Scroll or press + / − to zoom; drag to look around. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes. Enemy war parties stay hidden until your riders spot them.</span>
+        <span class="touch-note">Tap the ground or a settlement to ride there. Tap your captains to give orders or Pause to stop time. Pinch or press + / − to zoom; drag to look around. Enemy war parties stay hidden until your riders spot them.</span>
+      </div>
+    </div>
+
+    <div id="town-panel" class="overlay hidden">
+      <div class="panel town-panel">
+        <div class="eyebrow" id="town-kind">Capital · Kingdom of the Grey</div>
+        <h1 id="town-name">Grey City</h1>
+        <p class="lede" id="town-desc"></p>
+        <div class="town-owner"><i id="town-dot"></i><span id="town-owner-name">The Grey</span></div>
+        <div class="town-meta">
+          <span id="town-leader">Leader: Owen Grayson (you)</span>
+          <span id="town-trait">Trait: Strong steel</span>
+        </div>
+        <div id="town-actions" class="town-actions"></div>
+        <div id="town-status" class="town-status"></div>
+        <button id="town-leave-btn" class="btn" type="button">Leave</button>
+        <div class="footnote">Recruit in your own towns and train recruits at training fields. Promote soldiers through the ranks. Grant villages and cities to your lords as fiefs. Pick which troops hold the garrison. Take contracts from the town board. Raid enemy villages and storm their castles and capitals.</div>
+      </div>
+    </div>
+
+    <div id="orders-panel" class="overlay hidden">
+      <div class="panel orders-panel">
+        <div class="eyebrow">War party · The Grey</div>
+        <h1 id="orders-title">Captain</h1>
+        <p class="lede" id="orders-info"></p>
+        <div id="orders-actions" class="town-actions"></div>
+        <div id="orders-status" class="town-status"></div>
+        <button id="orders-close-btn" class="btn" type="button">Close</button>
+        <div class="footnote">Give your captain an order. Pick an enemy war party to attack, or a village or town to raid. While he follows that order he does not hunt other war parties. A raided settlement recovers in 2 days.</div>
+      </div>
+    </div>
+
+    <div id="diplomacy-panel" class="overlay hidden">
+      <div class="panel orders-panel diplomacy-panel">
+        <div class="eyebrow">Crown &amp; Court · The Grey</div>
+        <h1>Diplomacy</h1>
+        <p class="lede" id="diplomacy-info">The courts of Atland, Azarath and Sahra. All four kingdoms start at peace. At war their war parties raid and besiege you. At peace they keep to their own lands, but a ruler who loses favour may try to break the peace by raiding your villages. As allies their war parties fight beside yours. Favour rises with gifts and won battles, and falls with raids. The rival kingdoms also deal with each other: they may go to war, make peace or swear an alliance, and their war parties fight each other on the map. You can court a lady, marry her, and still raise courtship after the wedding; she then lives with you in Grey City.</p>
+        <div id="diplomacy-actions" class="town-actions"></div>
+        <div id="diplomacy-status" class="town-status"></div>
+        <button id="diplomacy-close-btn" class="btn" type="button">Close</button>
+        <div class="footnote">You can send one gift a day to each kingdom. Peace and alliances cost a tribute in gold and need enough favour. A rival ruler may try to break the peace by raiding a village when favour is low. Your wife lives in Grey City after marriage. Allying with one rival kingdom angers the others. Watch the rival kingdoms: when two of them go to war their war parties leave home and fight each other.</div>
+      </div>
+    </div>
+
+    <div id="courier-panel" class="overlay hidden">
+      <div class="panel orders-panel courier-panel">
+        <div class="eyebrow">Courier Service · The Grey</div>
+        <h1>Letters</h1>
+        <p class="lede" id="courier-info">Letters travel by courier between you and every lord, lady, captain and king in the realm. A letter takes a day to arrive, and a reply takes a day to come back.</p>
+        <div id="courier-actions" class="town-actions"></div>
+        <div id="courier-status" class="town-status"></div>
+        <button id="courier-close-btn" class="btn" type="button">Close</button>
+        <div class="footnote">A rival king writes to ask for peace talks or an alliance when he is ready. After you visit a lady, she may write to you. Postage is 2 gold a letter, and you can send one letter a day to each person.</div>
+      </div>
+    </div>
+
+    <div id="party-panel" class="overlay hidden">
+      <div class="panel party-panel">
+        <div class="eyebrow">The Grey · Owen Grayson</div>
+        <h1>Your Party</h1>
+        <div class="party-stats" id="party-stats"></div>
+        <div class="party-cols">
+          <div class="party-box">
+            <h3>Roster</h3>
+            <div id="party-roster"></div>
+          </div>
+          <div class="party-box">
+            <h3>Equipment</h3>
+            <div id="party-gear"></div>
+          </div>
+        </div>
+        <div class="party-box party-skill-box">
+          <h3>Skills</h3>
+          <div id="party-skills"></div>
+        </div>
+        <div class="party-box party-quest-box">
+          <h3>Contracts &amp; Quests</h3>
+          <div id="party-quests"></div>
+        </div>
+        <div class="party-box party-inv-box">
+          <h3>Inventory</h3>
+          <div id="party-inv" class="party-inv"></div>
+        </div>
+        <div class="party-report" id="party-report"></div>
+        <button id="party-close-btn" class="btn" type="button">Close</button>
+        <div class="footnote">Food is eaten every day. Equip gear here: your weapon and armor change how you fight. Sell goods and prisoners in your towns. Your contracts and royal quests are listed here.</div>
+      </div>
+    </div>
+
+    <div id="camp-pause" class="overlay hidden">
+      <div class="panel small-panel">
+        <div class="eyebrow">Paused on the Map</div>
+        <h1>Paused</h1>
+        <p class="lede">Time, travel and every war party are stopped while you rest here.</p>
+        <button id="camp-resume-btn" class="btn" type="button">Resume</button>
+        <button id="camp-quit-btn" class="btn btn-sideways" type="button">Leave the Map</button>
+      </div>
+    </div>
+
+    <div id="camp-win" class="overlay hidden">
+      <div class="panel win-panel">
+        <div class="eyebrow">The War Is Won</div>
+        <h1>The Grey Rule</h1>
+        <p class="lede">All four capitals fly the raven banner. The land is yours, Owen Grayson.</p>
+        <button id="camp-win-btn" class="btn" type="button">Keep Riding</button>
+      </div>
+    </div>
+
+    <div id="camp-defeat" class="overlay hidden">
+      <div class="panel win-panel defeat-panel">
+        <div class="eyebrow">The War Is Lost</div>
+        <h1>Grey City Has Fallen</h1>
+        <p class="lede" id="camp-defeat-text">The enemy has taken Grey City. The raven banner is down.</p>
+        <button id="camp-defeat-btn" class="btn" type="button">New Campaign</button>
+      </div>
+    </div>
+
+    <div id="menu" class="overlay">
+      <div class="panel menu-panel">
+        <div class="eyebrow">Arena &amp; Campaign</div>
+        <h1>Ironfield</h1>
+        <p class="lede">
+          Ride with the Grey and break Atland in the arena. Or open the campaign
+          map and travel between the towns. Cut down an enemy captain and their host loses heart
+          and starts to run. If you fall in a campaign battle, your men fight on without you.
+          Every capital is a castle: break its gate to storm it, or hold the walls when a rival
+          lord comes to take yours. Rival war parties ride under their own captains, and castle
+          archers shoot from the battlements. Big battles can field up to 200 soldiers a side.
+          Beyond the northern mountains lies the desert of Sahra. Take contracts from your town
+          boards and answer the King’s quests for gold. Your lords, Noah Cross and Amin Luma,
+          lead their own war parties.
+        </p>
+        <div class="controls">
+          <div class="kbd-row"><span class="keys"><kbd>W</kbd><kbd>S</kbd></span><span>Gallop and brake</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>A</kbd><kbd>D</kbd></span><span>Steer your horse</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>Mouse</kbd></span><span>Look around</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>Left click</kbd></span><span>Strike the foe or horse you click (ride fast for more damage). With a bow, shoot what you click.</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>J</kbd></span><span>Strike the nearest foe ahead (with a bow, shoot the best foe in range)</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>Right click</kbd><kbd>K</kbd></span><span>Raise your shield</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>Space</kbd></span><span>Jump</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>4</kbd><kbd>5</kbd><kbd>6</kbd><kbd>7</kbd></span><span>Choose a squad: all, riders, infantry, archers</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span>Order that squad: charge, follow, or line up where you stand</span></div>
+          <div class="kbd-row"><span class="keys"><kbd>Q</kbd><kbd>E</kbd></span><span>Advance or back that squad ten paces</span></div>
+          <div class="touch-row"><span class="keys">Left stick</span><span>Push up to gallop, down to brake; left or right to steer</span></div>
+          <div class="touch-row"><span class="keys">Tap a foe</span><span>Tap a foe to strike him, or tap his horse to hurt the horse. Hit a rider's chest at full gallop to knock him off his horse. With a bow, tap a foe to shoot it.</span></div>
+          <div class="touch-row"><span class="keys">Shield</span><span>Hold to raise your shield</span></div>
+          <div class="touch-row"><span class="keys">Jump</span><span>Jump your horse</span></div>
+          <div class="touch-row"><span class="keys">Orders</span><span>Pick All, Riders, Infantry, or Archers, then tap Charge, Follow, Line up, Advance, or Back</span></div>
+          <div class="touch-row"><span class="keys">Drag screen</span><span>Look around</span></div>
+        </div>
+        <div class="menu-actions">
+          <button id="campaign-btn" class="btn">Enter the Campaign</button>
+          <button id="new-campaign-btn" class="btn btn-alt">New Campaign</button>
+          <button id="start-btn" class="btn btn-alt">Arena Battle</button>
+        </div>
+        <div class="footnote">
+          <span class="kbd-note">Mouse and keyboard. Sound on. <kbd>M</kbd> mutes.</span>
+          <span class="touch-note">Touch controls. Sound on. Pause at the top left. Hold your phone sideways to play.</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="weapon-pick" class="overlay hidden">
+      <div class="panel weapon-panel">
+        <div class="eyebrow">New Campaign</div>
+        <h1>Choose Your Weapon</h1>
+        <p class="lede">You ride out with the Grey. Pick the weapon you carry into battle. You can buy another weapon in Grey City later.</p>
+        <div id="weapon-choices" class="weapon-choices">
+          <button class="weapon-choice" type="button" data-weapon="iron_sword">
+            <span class="weapon-name">Sword</span>
+            <span class="weapon-desc">Balanced. Good damage, speed and reach.</span>
+          </button>
+          <button class="weapon-choice" type="button" data-weapon="iron_axe">
+            <span class="weapon-name">Axe</span>
+            <span class="weapon-desc">+35% damage and heavy knockback. Swings a little slower.</span>
+          </button>
+          <button class="weapon-choice" type="button" data-weapon="iron_spear">
+            <span class="weapon-name">Spear</span>
+            <span class="weapon-desc">+15% damage and 0.95 m more reach. Strike before a sword can touch you.</span>
+          </button>
+          <button class="weapon-choice" type="button" data-weapon="war_hammer">
+            <span class="weapon-name">Warhammer</span>
+            <span class="weapon-desc">+50% damage and huge knockback. Swings slow.</span>
+          </button>
+          <button class="weapon-choice" type="button" data-weapon="hunting_bow">
+            <span class="weapon-name">Bow</span>
+            <span class="weapon-desc">Shoot arrows at foes up to 38 m away. Click a foe or press J to shoot.</span>
+          </button>
+        </div>
+        <button id="weapon-back-btn" class="btn btn-alt weapon-back" type="button">Back</button>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay hidden">
+      <div class="panel small-panel">
+        <div class="eyebrow">Paused</div>
+        <button id="resume-btn" class="btn">Resume</button>
+        <button id="turn-btn" class="btn btn-sideways hidden">Turn sideways</button>
+      </div>
+    </div>
+
+    <div id="end" class="overlay hidden">
+      <div class="panel end-panel">
+        <div class="eyebrow" id="end-eyebrow">Battle over</div>
+        <h1 id="end-title">Victory</h1>
+        <p class="lede" id="end-text"></p>
+        <div class="stats" id="end-stats">
+          <div><span id="end-kills">0</span><label>Foes felled</label></div>
+          <div><span id="end-time">0:00</span><label>Battle time</label></div>
+          <div><span id="end-allies">0</span><label>Allies standing</label></div>
+        </div>
+        <div class="battle-report hidden" id="end-report"></div>
+        <button id="again-btn" class="btn">Ride Again</button>
+      </div>
+    </div>
+
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
