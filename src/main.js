@@ -2929,7 +2929,13 @@ function returnToCampaignAfterBattle() {
   clearCastle();
   state = 'campaign';
   document.body.classList.add('campaign-mode');
-  if (campaign) campaign.enter();
+  if (campaign) {
+    campaign.enter();
+    // Back at a town after a tournament, a storm or a feast: open the town panel again
+    // so the next round or the feast guests are right there.
+    const cs = campaign.getState();
+    if (cs && cs.atTown && (cs.feast || cs.tournament)) campaign.openTown(cs.atTown);
+  }
   handleResize();
 }
 
@@ -3780,9 +3786,6 @@ window.__ironfield = {
   campaignCourtGift(faction) {
     return campaign ? campaign.courtGift(faction) : false;
   },
-  campaignCourtVisit(faction) {
-    return campaign ? campaign.courtVisit(faction) : false;
-  },
   campaignPropose(faction) {
     return campaign ? campaign.proposeMarriage(faction) : false;
   },
@@ -3803,6 +3806,30 @@ window.__ironfield = {
   },
   campaignSpendSkill(id) {
     return campaign ? campaign.spendSkill(id) : false;
+  },
+  campaignTalk(action) {
+    return campaign ? campaign.talk(action) : false;
+  },
+  campaignCloseTalk() {
+    return campaign ? campaign.closeTalk() : false;
+  },
+  campaignOpenTalk(charId, ctx = 'court') {
+    return campaign ? campaign.openTalk(charId, ctx) : false;
+  },
+  campaignMeetParty(id) {
+    return campaign ? campaign.openMeetParty(id) : false;
+  },
+  campaignStartGrand() {
+    return campaign ? campaign.startGrandTournament() : false;
+  },
+  campaignEndFeast() {
+    return campaign ? campaign.endFeast() : false;
+  },
+  campaignBuyFood(kind) {
+    return campaign ? campaign.buyFood(kind) : false;
+  },
+  campaignSetFood(kind, qty, age = 0) {
+    return campaign ? campaign.setFood(kind, qty, age) : null;
   },
   campaignAddXp(n) {
     return campaign ? campaign.addXp(n) : null;

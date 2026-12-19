@@ -149,6 +149,22 @@ export const ITEMS = {
   relic: { name: 'Golden Icon', type: 'good', value: 140, desc: 'A prize from a captured capital. Sell it in one of your towns.' },
 };
 
+// Food you buy for your party. Each unit feeds the party like one point of food and lasts
+// `keeps` days before it spoils. Cheap food spoils fast; costly food keeps for a long ride.
+// A new purchase of a kind starts its spoilage clock again.
+export const FOODS = {
+  bread: { name: 'Bread', value: 4, keeps: 5, desc: 'Fresh loaves. Cheap, but they go stale in 5 days.' },
+  cheese: { name: 'Cheese', value: 6, keeps: 10, desc: 'Farm cheese. Keeps 10 days.' },
+  dried_fish: { name: 'Dried Fish', value: 8, keeps: 20, desc: 'Dried fish from the coast. Keeps 20 days.' },
+  salted_meat: { name: 'Salted Meat', value: 10, keeps: 35, desc: 'Salted meat in a barrel. Keeps 35 days.' },
+  grain: { name: 'Grain', value: 12, keeps: 60, desc: 'Dry grain in sacks. Keeps 60 days.' },
+};
+export const FOOD_RULES = {
+  buyAmount: 5, // units bought at once in a market
+  startStock: { bread: 12, cheese: 10, dried_fish: 8 }, // what your party carries at the start
+  lootKind: 'salted_meat', // food taken from battles and raids is salted meat
+};
+
 // Weapons the player can pick when a new campaign starts.
 export const START_WEAPON_CHOICES = ['iron_sword', 'iron_axe', 'iron_spear', 'war_hammer', 'hunting_bow'];
 
@@ -321,6 +337,17 @@ export const DIPLOMACY_RULES = {
   kingRaidLoss: 25, // favour lost by the Grey when a king breaks the peace
 };
 
+// A grand tournament at Grey City. You invite every kingdom: the kings, ladies and castle
+// captains of kingdoms at peace with the Grey come to watch and to fight, and your own
+// lords and captain attend. Five rounds are fought in the fighting pit for a bigger prize,
+// and a feast in the great hall follows. At the feast you can speak with every guest.
+export const GRAND_TOURNAMENT = {
+  cost: 120, // gold to plan the games and send messengers to every kingdom
+  prize: 600, // gold for the champion
+  rounds: 5, // 1 and 2 foot melees, 3 mounted, 4 melee, 5 free-for-all
+  greetFavour: 2, // favour gained by greeting a guest from a rival kingdom at the feast (once per guest)
+};
+
 // Skills you raise with skill points earned from experience. Each rank has the listed effect.
 // The four weapon skills match the `skill` field on weapon items. Only the skill that
 // matches the weapon in your hand adds damage; the others wait for you to equip that kind.
@@ -338,23 +365,51 @@ export const SKILLS = {
   scavenger: { name: 'Scavenger', desc: '+10% loot gold from battles and raids per rank.' },
   surgeon: { name: 'Field Surgeon', desc: 'Half your fallen men are only wounded, plus 6 in 100 more per rank.' },
   pathfinder: { name: 'Pathfinder', desc: '+6% travel speed on the campaign map per rank.' },
+  politics: { name: 'Politics', desc: '+1 favour each day with every kingdom at peace per rank.' },
 };
 export const SKILL_MAX_RANK = 5;
 
-// Courtship of a rival kingdom's noble daughter. A courtship gift or a visit raises
-// courtship; a high enough courtship wins her hand. Marriage raises the kingdom's favour
-// and makes peace and alliance easier to agree.
+// Courtship of a rival kingdom's noble daughter. You must ride to her father's capital and
+// speak with her in person; a courtship gift or good talk raises courtship, and a high
+// enough courtship wins her hand. Marriage raises the kingdom's favour and makes peace and
+// alliance easier to agree.
 export const COURTS = {
-  atland: { lady: 'Lady Thalassa Krakus', kin: 'daughter of Poseidus Krakus' },
-  azarath: { lady: 'Lady Vespera Satini', kin: 'daughter of Trigosi Satini' },
-  sahra: { lady: 'Lady Amira Nadir', kin: 'daughter of Sultan Tariq Nadir' },
+  atland: { lady: 'Lady Thalassa Krakus', kin: 'daughter of Poseidus Krakus', capital: 'atlandus', kingId: 'poseidus', ladyId: 'thalassa' },
+  azarath: { lady: 'Lady Vespera Satini', kin: 'daughter of Trigosi Satini', capital: 'azarath', kingId: 'trigosi', ladyId: 'vespera' },
+  sahra: { lady: 'Lady Amira Nadir', kin: 'daughter of Sultan Tariq Nadir', capital: 'qasr-sahra', kingId: 'tariq', ladyId: 'amira' },
+};
+// What a lady says when you speak with her in person at her court or at a feast. Each gain
+// (greeting, compliment, story) can be won once a day; the gift is also once a day.
+export const LADY_TALK = {
+  atland: {
+    greet: 'She looks up from the window over the bay. ‘Owen Grayson. The hall is brighter since they called your name.’',
+    compliment: 'You say the Grey riders are the finest in the north. She smiles. ‘They say much the same of their king.’',
+    story: 'You tell her of Grey City, its forges and its lords. ‘A hard land with a warm hall,’ she says. ‘I would like to see it.’',
+    home: '‘Atland lives by the tide,’ she says. ‘When the boats come in, the whole city smells of salt and fish. I miss it when I am away.’',
+    gift: 'She turns the gift over in her hands. ‘For me? You are too kind, my lord.’',
+  },
+  azarath: {
+    greet: '‘So the Grey king climbs our mountain,’ Vespera says, with a gleam in her eye. ‘You must be braver than the stories say.’',
+    compliment: 'You praise the fire in her eyes. ‘Flattery,’ she says, ‘but from a king across the mountains, I will take it.’',
+    story: 'You speak of Grey City and its raven banner. ‘I have heard it is cold,’ she says. ‘I do not mind the cold. I mind being bored.’',
+    home: '‘Azarath is all fire and stone,’ she says. ‘My father’s forges never sleep. Some nights the whole valley glows.’',
+    gift: '‘Gold from the lowlands,’ she says, turning your gift in the firelight. ‘I will keep it, Owen.’',
+  },
+  sahra: {
+    greet: '‘The Grey king rides far,’ Amira says, and her veil shifts with her smile. ‘The desert is glad to see you, Owen.’',
+    compliment: 'You say the sun itself came down to walk in the palace. She laughs. ‘A grey king with a poet’s tongue. My father warned me about you.’',
+    story: 'You tell her of green hills and grey rain. ‘Rain,’ she whispers. ‘I have never seen more than a storm on the dunes. Tell me more.’',
+    home: '‘Sahra is a sea of sand,’ she says. ‘It is harsh to strangers, but it keeps those who love it. I am glad it kept you a while.’',
+    gift: '‘Spices from the south road,’ she says. ‘You chose well. I will think of you when I burn them.’',
+  },
 };
 export const COURTSHIP_RULES = {
   giftCost: 30, // gold for a courtship gift
   giftGain: 8, // courtship from a gift (one a day)
   giftFavour: 2, // kingdom favour from a courtship gift
-  visitCost: 10, // gold for a visit (one a day)
-  visitGain: 6, // courtship from a visit
+  greetGain: 2, // courtship from greeting her in person (once a day)
+  complimentGain: 3, // courtship from a compliment (once a day)
+  storyGain: 3, // courtship from telling her of your court and battles (once a day)
   marryNeed: 60, // courtship needed before she will hear a proposal
   marryTribute: 100, // gold paid as a dowry
   marryRelation: 20, // kingdom favour gained by the marriage

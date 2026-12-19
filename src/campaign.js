@@ -11,6 +11,7 @@ import {
   DIPLOMACY_RULES, DIP_FACTIONS, RIVAL_DIPLOMACY_RULES, SKILLS, SKILL_MAX_RANK, COURTS, COURTSHIP_RULES,
   SIEGE_METHODS, FIEF_RULES, LETTER_CHARACTERS, LETTER_RULES,
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
+  FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,8 +77,7 @@ const CAM_HALF_X = ((MAP_X1 - MAP_X0) / 2) * S;
 const CAM_ZOOM_MAX = 3; // zoom 1 shows the whole map; zoomed in this far you see war parties clearly
 const PLAY_BOUNDS = { minX: (MAP_X0 + 30) * S, maxX: (MAP_X1 - 30) * S, minZ: (MAP_Z0 + 25) * S, maxZ: (MAP_Z1 - 25) * S };
 const DAY_LENGTH = 32; // seconds of travel for one full day
-const FOOD_COST = 12; // gold for +5 food in a market
-const FOOD_BUY = 5;
+// Food is bought by kind (see FOODS): cheap kinds spoil fast, costly kinds keep for weeks.
 const ENCOUNTER_RANGE = 3.6; // map units: warbands this close come to blows
 const ENEMY_SIGHT_RANGE = 105; // enemy war parties are hidden beyond this distance from your riders
 const SETTLEMENT_SIGHT_RANGE = 62; // your own towns and lords also spot parties this close
@@ -964,7 +964,7 @@ export function createCampaign(opts = {}) {
         if (wb.alive) openOrders(wb);
       });
     } else {
-      labelEl.addEventListener('click', () => chaseParty(wb));
+      labelEl.addEventListener('click', () => openMeetParty(wb));
     }
     return wb;
   }
@@ -997,7 +997,10 @@ export function createCampaign(opts = {}) {
   let townMsg = '';
   const army = {
     gold: START.gold,
-    food: START.food,
+    // Food on hand by kind (see FOODS) and the day-clock of how long each kind has been
+    // carried, which decides when it spoils.
+    foodStock: { ...FOOD_RULES.startStock },
+    foodAge: {},
     troops: { ...START.troops },
     // Raw recruits who have not yet been trained into a branch.
     recruits: 0,
@@ -1117,7 +1120,9 @@ export function createCampaign(opts = {}) {
   // Courtship with the noble daughter of each rival kingdom.
   const court = {};
   function resetCourtship() {
-    for (const f of DIP_FACTIONS) court[f] = { value: 0, status: 'none', giftDay: 0, visitDay: 0, letterDay: 0 };
+    for (const f of DIP_FACTIONS) {
+      court[f] = { value: 0, status: 'none', giftDay: 0, greetDay: 0, complimentDay: 0, storyDay: 0, visitDay: 0, letterDay: 0 };
+    }
   }
   resetCourtship();
   // Courier letters. Items are letters to or from the player. A letter rides for a day;
@@ -1146,8 +1151,16 @@ export function createCampaign(opts = {}) {
   function allianceNeedFor(f) {
     return court[f] && court[f].status === 'married' ? COURTSHIP_RULES.marriedAllianceNeed : DIPLOMACY_RULES.allianceNeed;
   }
-  // A tournament in one of your towns: three rounds of duels for a prize.
-  let tournament = null; // { placeId, round }
+  // A tournament in one of your towns: three rounds of duels for a prize. A grand
+  // tournament at Grey City has five rounds, a bigger prize and guests from every kingdom;
+  // a feast in the great hall follows it.
+  let tournament = null; // { placeId, round, grand, rounds, prize, guests }
+  // A feast after a grand tournament: { placeId, guests: [charId], greeted: { charId: true } }.
+  let feast = null;
+  // Face-to-face talk with a character (lady, king, captain or lord) or with a war party
+  // met on the map. talk.mode is 'char' for a conversation or 'meet' for the meeting screen.
+  const talk = { open: false, mode: 'char', partyId: null, charId: null, context: 'map', text: '' };
+  const talkGreetDays = {}; // charId -> day when you last gained favour by speaking with him
   // A siege camp outside an enemy town: { placeId, method, daysLeft, totalDays }.
   let siegeOp = null;
   const hudText = { day: '', phase: '', status: '', res: '', courier: '' };
@@ -1229,6 +1242,66 @@ export function createCampaign(opts = {}) {
   }
   function foodPerDay() {
     return Math.max(1, Math.ceil(totalTroops() / PARTY.troopsPerFood));
+  }
+  // ---------- Food: each kind has its own stock and spoilage clock.
+  function foodTotal() {
+    let n = 0;
+    for (const k of Object.keys(FOODS)) n += army.foodStock[k] || 0;
+    return n;
+  }
+  // Days before a kind of food spoils. 0 means you carry none of it.
+  function foodDaysLeft(kind) {
+    const F = FOODS[kind];
+    if (!F || !(army.foodStock[kind] > 0)) return 0;
+    return Math.max(0, F.keeps - (army.foodAge[kind] || 0) + 1);
+  }
+  function addFood(kind, qty) {
+    if (!FOODS[kind] || !(qty > 0)) return 0;
+    army.foodStock[kind] = (army.foodStock[kind] || 0) + Math.floor(qty);
+    army.foodAge[kind] = 0; // what you just bought is fresh
+    return army.foodStock[kind];
+  }
+  function resetFood() {
+    army.foodStock = {};
+    army.foodAge = {};
+    for (const k of Object.keys(FOODS)) {
+      army.foodStock[k] = Math.max(0, Math.floor(FOOD_RULES.startStock[k] || 0));
+      army.foodAge[k] = 0;
+    }
+  }
+  // One day passes: each kind you carry ages, and a kind that reaches its keeps limit spoils.
+  function spoilFood() {
+    const notes = [];
+    for (const k of Object.keys(FOODS)) {
+      const qty = army.foodStock[k] || 0;
+      if (qty <= 0) { army.foodAge[k] = 0; continue; }
+      army.foodAge[k] = (army.foodAge[k] || 0) + 1;
+      if (army.foodAge[k] > FOODS[k].keeps) {
+        army.foodStock[k] = 0;
+        army.foodAge[k] = 0;
+        notes.push(`${qty} ${FOODS[k].name} went stale`);
+      }
+    }
+    return notes;
+  }
+  // The troops eat the food that spoils soonest first. Returns { enough, eaten }.
+  function eatFood(need) {
+    const kinds = Object.keys(FOODS).filter((k) => (army.foodStock[k] || 0) > 0)
+      .sort((a, b) => foodDaysLeft(a) - foodDaysLeft(b));
+    let left = need;
+    for (const k of kinds) {
+      if (left <= 0) break;
+      const take = Math.min(army.foodStock[k], left);
+      army.foodStock[k] -= take;
+      left -= take;
+    }
+    return { enough: left <= 0, eaten: need - left };
+  }
+  // One line listing what food you carry and how many days each kind has left.
+  function foodStockNote() {
+    const bits = Object.keys(FOODS).filter((k) => (army.foodStock[k] || 0) > 0)
+      .map((k) => `${army.foodStock[k]} ${FOODS[k].name} (${foodDaysLeft(k)} ${foodDaysLeft(k) === 1 ? 'day' : 'days'} left)`);
+    return bits.length ? ` You carry: ${bits.join(', ')}.` : ' You carry no food.';
   }
   function itemQty(id) {
     const slot = army.inv.find((it) => it.id === id);
@@ -1319,7 +1392,7 @@ export function createCampaign(opts = {}) {
     };
   }
   function mapBlocked() {
-    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || winOpen || defeatOpen || pausedOpen;
+    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || winOpen || defeatOpen || pausedOpen || talk.open;
   }
 
   // ---------- Settlement, enemy and save helpers
@@ -1753,7 +1826,8 @@ export function createCampaign(opts = {}) {
         party: { x: party.x, z: party.z, yaw: party.yaw },
         army: {
           gold: army.gold,
-          food: army.food,
+          foodStock: { ...army.foodStock },
+          foodAge: { ...army.foodAge },
           troops: { ...army.troops },
           recruits: army.recruits || 0,
           troopRanks: Object.fromEntries(['foot', 'archer', 'rider'].map((k) => [k, [...(army.troopRanks[k] || [0, 0, 0, 0])]])),
@@ -1787,7 +1861,9 @@ export function createCampaign(opts = {}) {
         skills: { level: skills.level, xp: skills.xp, points: skills.points, ranks: { ...skills.ranks } },
         courtship: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...court[f] }])),
         letters: { seq: letters.seq, items: letters.items.map((l) => ({ ...l })) },
-        tournament: tournament ? { ...tournament } : null,
+        tournament: tournament ? { ...tournament, guests: tournament.guests ? [...tournament.guests] : [] } : null,
+        feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
+        talkGreetDays: { ...talkGreetDays },
         siege: siegeOp ? { ...siegeOp } : null,
         questsDone: [...questsDone],
         lastReport,
@@ -1878,6 +1954,9 @@ export function createCampaign(opts = {}) {
       court[f].value = clamp(Math.floor(s.value || 0), 0, 100);
       if (s.status === 'none' || s.status === 'courting' || s.status === 'married') court[f].status = s.status;
       court[f].giftDay = s.giftDay || 0;
+      court[f].greetDay = s.greetDay || 0;
+      court[f].complimentDay = s.complimentDay || 0;
+      court[f].storyDay = s.storyDay || 0;
       court[f].visitDay = s.visitDay || 0;
       court[f].letterDay = s.letterDay || 0;
     }
@@ -1912,9 +1991,32 @@ export function createCampaign(opts = {}) {
       for (const l of letters.items) if (l.id > letters.seq) letters.seq = l.id;
       trimLetters();
     }
-    tournament = data.tournament && byId.get(data.tournament.placeId)
-      ? { placeId: data.tournament.placeId, round: clamp(Math.floor(data.tournament.round || 1), 1, TOURNAMENT_ROUNDS) }
-      : null;
+    tournament = null;
+    if (data.tournament && byId.get(data.tournament.placeId)) {
+      const grand = !!data.tournament.grand;
+      const rounds = grand ? GRAND_TOURNAMENT.rounds : TOURNAMENT_ROUNDS;
+      tournament = {
+        placeId: data.tournament.placeId,
+        round: clamp(Math.floor(data.tournament.round || 1), 1, rounds),
+        grand,
+        rounds,
+        prize: grand ? GRAND_TOURNAMENT.prize : TOURNAMENT_PRIZE,
+        guests: Array.isArray(data.tournament.guests) ? data.tournament.guests.filter((id) => LETTER_CHARACTERS[id]) : [],
+      };
+    }
+    feast = null;
+    if (data.feast && byId.get(data.feast.placeId) && Array.isArray(data.feast.guests)) {
+      const guests = data.feast.guests.filter((id) => LETTER_CHARACTERS[id]);
+      if (guests.length) {
+        feast = { placeId: data.feast.placeId, guests, greeted: {} };
+        for (const id of guests) if (data.feast.greeted && data.feast.greeted[id]) feast.greeted[id] = true;
+      }
+    }
+    for (const k of Object.keys(talkGreetDays)) delete talkGreetDays[k];
+    if (data.talkGreetDays && typeof data.talkGreetDays === 'object') {
+      for (const [id, d] of Object.entries(data.talkGreetDays)) if (typeof d === 'number') talkGreetDays[id] = d;
+    }
+    talk.open = false;
     siegeOp = null;
     if (data.siege && byId.get(data.siege.placeId) && SIEGE_METHODS[data.siege.method]) {
       siegeOp = {
@@ -1931,7 +2033,16 @@ export function createCampaign(opts = {}) {
     }
     if (data.army) {
       army.gold = Math.max(0, data.army.gold || 0);
-      army.food = Math.max(0, data.army.food || 0);
+      army.foodStock = {};
+      army.foodAge = {};
+      for (const k of Object.keys(FOODS)) {
+        army.foodStock[k] = Math.max(0, Math.floor((data.army.foodStock && data.army.foodStock[k]) || 0));
+        army.foodAge[k] = Math.max(0, Math.floor((data.army.foodAge && data.army.foodAge[k]) || 0));
+      }
+      if (!data.army.foodStock && typeof data.army.food === 'number') {
+        // Older saves carry one number for food. It becomes grain, which keeps for a long time.
+        army.foodStock.grain = Math.max(0, Math.floor(data.army.food || 0));
+      }
       army.troops = { ...START.troops, ...(data.army.troops || {}) };
       army.recruits = Math.max(0, Math.floor(data.army.recruits || 0));
       army.troopRanks = {};
@@ -2047,7 +2158,7 @@ export function createCampaign(opts = {}) {
     day = 1;
     dayTime = 0.3;
     army.gold = START.gold;
-    army.food = START.food;
+    resetFood();
     army.troops = { ...START.troops };
     army.recruits = 0;
     resetTroopRanks();
@@ -2078,6 +2189,9 @@ export function createCampaign(opts = {}) {
     resetLetters();
     pausedOpen = false;
     tournament = null;
+    feast = null;
+    talk.open = false;
+    for (const k of Object.keys(talkGreetDays)) delete talkGreetDays[k];
     siegeOp = null;
     for (const p of places) p.lord = null;
     contracts.active = [];
@@ -2118,6 +2232,8 @@ export function createCampaign(opts = {}) {
     townMsg = '';
     $panel.classList.add('hidden');
     $partyPanel.classList.add('hidden');
+    const talkElR = $('talk-panel');
+    if (talkElR) talkElR.classList.add('hidden');
     $winPanel.classList.add('hidden');
     $defeatPanel.classList.add('hidden');
     $labels.style.display = '';
@@ -3129,18 +3245,29 @@ export function createCampaign(opts = {}) {
     let captain = 'Captain';
     let captainHp = 170;
     if (fight.type === 'tournament') {
-      // Tournament in the fighting pit: two warm-up melees, then a free-for-all. The
-      // second round is fought on horseback so riders and horses take part.
-      const round = clamp(Math.floor(fight.round || 1), 1, TOURNAMENT_ROUNDS);
-      if (round === 1) {
+      // Tournament in the fighting pit: warm-up melees, then a free-for-all. The second
+      // round of a normal tournament is fought on horseback. A grand tournament has five
+      // rounds: two foot melees, a mounted round, another melee and the free-for-all.
+      const rounds = Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS));
+      const round = clamp(Math.floor(fight.round || 1), 1, rounds);
+      const grand = rounds > TOURNAMENT_ROUNDS;
+      if (grand) {
+        if (round === 1) { allies = { foot: 1, archer: 0, rider: 0 }; enemies = { foot: 2, archer: 0, rider: 0 }; }
+        else if (round === 2) { allies = { foot: 1, archer: 0, rider: 0 }; enemies = { foot: 3, archer: 0, rider: 0 }; }
+        else if (round === 3) { allies = { foot: 0, archer: 0, rider: 1 }; enemies = { foot: 0, archer: 0, rider: 2 }; }
+        else if (round === 4) { allies = { foot: 1, archer: 0, rider: 0 }; enemies = { foot: 3, archer: 0, rider: 0 }; }
+        else {
+          // Final: a free-for-all. Every fighter in the pit is out for himself.
+          allies = { foot: 0, archer: 0, rider: 0 };
+          enemies = { foot: 4, archer: 0, rider: 2 };
+        }
+      } else if (round === 1) {
         allies = { foot: 1, archer: 0, rider: 0 };
         enemies = { foot: 2, archer: 0, rider: 0 };
       } else if (round === 2) {
         allies = { foot: 0, archer: 0, rider: 1 };
         enemies = { foot: 0, archer: 0, rider: 2 };
       } else {
-        // Final: a free-for-all. Every fighter in the pit is out for himself: the rivals
-        // strike each other as well as you, and the last man standing is champion.
         allies = { foot: 0, archer: 0, rider: 0 };
         enemies = { foot: 4, archer: 0, rider: 2 };
       }
@@ -3204,7 +3331,8 @@ export function createCampaign(opts = {}) {
       tournamentRound: fight.type === 'tournament' ? fight.round : 0,
       // The last round of a tournament is a free-for-all: every fighter fights every other.
       freeForAll: fight.type === 'tournament'
-        && clamp(Math.floor(fight.round || 1), 1, TOURNAMENT_ROUNDS) >= TOURNAMENT_ROUNDS,
+        && clamp(Math.floor(fight.round || 1), 1, Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS)))
+          >= Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS)),
     };
   }
 
@@ -3217,7 +3345,7 @@ export function createCampaign(opts = {}) {
   function updateHud() {
     setText($day, 'day', `Day ${day}`);
     setText($phase, 'phase', phaseName(dayTime));
-    setText($res, 'res', `${army.gold} gold · ${army.food} food · ${totalTroops()} troops`);
+    setText($res, 'res', `${army.gold} gold · ${foodTotal()} food · ${totalTroops()} troops`);
     if ($courierBtn) {
       const unread = unreadLetters();
       setText($courierBtn, 'courier', unread ? `Courier (${unread})` : 'Courier');
@@ -3408,18 +3536,22 @@ export function createCampaign(opts = {}) {
           const cs = court[f];
           if (!C || !cs || cs.status !== 'married') continue;
           const K = COURTSHIP_RULES;
-          const giftOff = army.gold < K.giftCost || cs.giftDay === day;
-          const visitOff = army.gold < K.visitCost || cs.visitDay === day;
           html += `<div class="town-note">Your wife, ${C.lady}, lives with you in ${p.name}. Courtship ${cs.value}/100.${cs.value < K.warStayNeed ? ` Raise it to ${K.warStayNeed} so she stays loyal if war comes with ${FACTIONS[f].short}.` : ' She will stay loyal if war comes with her homeland.'}</div>`;
           html += '<div class="town-row"><span class="town-row-label">Your wife</span>' +
-            `<button class="act-btn" type="button" data-act="wife-gift" data-faction="${f}"${giftOff ? ' disabled' : ''}>Gift <em>${K.giftCost} gold · +${K.giftGain} courtship${cs.giftDay === day ? ' · sent today' : ''}</em></button>` +
-            `<button class="act-btn" type="button" data-act="wife-visit" data-faction="${f}"${visitOff ? ' disabled' : ''}>Spend time <em>${K.visitCost} gold · +${K.visitGain} courtship${cs.visitDay === day ? ' · visited today' : ''}</em></button>` +
+            `<button class="act-btn" type="button" data-act="talk" data-char="${C.ladyId}" data-ctx="court">Speak with ${C.lady} <em>in person</em></button>` +
             '</div>';
         }
       }
-      // Market: food and the gear sold by this capital.
-      row = '<div class="town-row"><span class="town-row-label">Market</span>';
-      row += `<button class="act-btn" type="button" data-act="food"${army.gold < FOOD_COST ? ' disabled' : ''}>Food +${FOOD_BUY} <em>${FOOD_COST} gold</em></button>`;
+      // Market: food by kind (cheap food spoils fast) and the gear sold here.
+      row = '<div class="town-row"><span class="town-row-label">Food</span>';
+      for (const [kind, F] of Object.entries(FOODS)) {
+        const cost = F.value * FOOD_RULES.buyAmount;
+        row += `<button class="act-btn" type="button" data-act="food" data-food="${kind}"${army.gold < cost ? ' disabled' : ''}>${F.name} ×${FOOD_RULES.buyAmount} <em>${cost} gold · keeps ${F.keeps} days</em></button>`;
+      }
+      row += '</div>';
+      html += row;
+      html += `<div class="town-note">Your troops eat the food that spoils soonest first. Cheap food goes stale quickly; salted meat and grain keep for a long ride. Buying a kind again starts its clock fresh.${foodStockNote()}</div>`;
+      row = '<div class="town-row"><span class="town-row-label">Gear</span>';
       for (const id of p.market || []) {
         const it = ITEMS[id];
         if (!it) continue;
@@ -3488,15 +3620,36 @@ export function createCampaign(opts = {}) {
           html += `<div class="town-row"><button class="act-btn" type="button" data-act="deliver" data-contract="${c.id}"${can ? '' : ' disabled'}>Hand over ${c.need} ${ITEMS[c.targetId].name} <em>${c.reward} gold</em></button>` +
             `<span class="contract-text">${contractLine(c)}</span></div>`;
         }
-        // Tournament: three rounds of duels for a prize.
+        // Tournament: three rounds of duels for a prize. At Grey City you can also plan a
+        // grand tournament with guests from every kingdom and a feast afterwards.
         if (tournament && tournament.placeId === p.id) {
-          html += `<div class="town-row"><button class="act-btn war" type="button" data-act="tournament-fight">Fight round ${tournament.round} of ${TOURNAMENT_ROUNDS} <em>prize ${TOURNAMENT_PRIZE} gold</em></button></div>`;
-          html += `<div class="town-note">Tournament at ${p.name}: round ${tournament.round} of ${TOURNAMENT_ROUNDS}. Fights are held in the fighting pit. The last round is a free-for-all: the last fighter standing is champion and wins ${TOURNAMENT_PRIZE} gold. Your own soldiers do not fight or fall in the tournament.</div>`;
+          const rounds = tournament.rounds || TOURNAMENT_ROUNDS;
+          const prize = tournament.prize || TOURNAMENT_PRIZE;
+          html += `<div class="town-row"><button class="act-btn war" type="button" data-act="tournament-fight">Fight round ${tournament.round} of ${rounds} <em>prize ${prize} gold</em></button></div>`;
+          html += `<div class="town-note">${tournament.grand ? 'Grand tournament' : 'Tournament'} at ${p.name}: round ${tournament.round} of ${rounds}. Fights are held in the fighting pit. The last round is a free-for-all: the last fighter standing is champion and wins ${prize} gold. Your own soldiers do not fight or fall in the tournament.${tournament.grand ? ' Guests from the kingdoms watch from the stands.' : ''}</div>`;
         } else if (tournament) {
           const other = byId.get(tournament.placeId);
-          html += `<div class="town-note">A tournament is under way at ${other ? other.name : 'another town'} (round ${tournament.round} of ${TOURNAMENT_ROUNDS}).</div>`;
+          html += `<div class="town-note">A ${tournament.grand ? 'grand tournament' : 'tournament'} is under way at ${other ? other.name : 'another town'} (round ${tournament.round} of ${tournament.rounds || TOURNAMENT_ROUNDS}).</div>`;
         } else {
           html += `<div class="town-row"><button class="act-btn" type="button" data-act="tournament"${army.gold < TOURNAMENT_ENTRY ? ' disabled' : ''}>Hold a tournament <em>${TOURNAMENT_ENTRY} gold entry · ${TOURNAMENT_PRIZE} gold prize</em></button></div>`;
+          if (p.capital) {
+            html += `<div class="town-row"><button class="act-btn" type="button" data-act="grand"${army.gold < GRAND_TOURNAMENT.cost || feast ? ' disabled' : ''}>Plan a grand tournament <em>${GRAND_TOURNAMENT.cost} gold · ${GRAND_TOURNAMENT.rounds} rounds · ${GRAND_TOURNAMENT.prize} gold prize · feast</em></button></div>`;
+            html += `<div class="town-note">A grand tournament at ${p.name}: messengers invite every kingdom. The kings, ladies and castle captains of kingdoms at peace with the Grey come to watch and to fight, and your own lords attend. Five rounds in the fighting pit, then a feast in the great hall where you can speak with every guest.${feast ? ' A feast is already under way.' : ''}</div>`;
+          }
+        }
+        // The feast after a grand tournament: speak with every guest, then end the feast.
+        if (feast && feast.placeId === p.id) {
+          html += `<div class="town-note">The grand tournament is over and the feast is under way in the great hall of ${p.name}. Greet each guest to raise your favour with their homeland; a lady can be courted here too. End the feast when you are ready.</div>`;
+          let frow = '<div class="town-row"><span class="town-row-label">Guests</span>';
+          for (const gid of feast.guests) {
+            const G = LETTER_CHARACTERS[gid];
+            if (!G) continue;
+            const tag = G.role === 'lady' ? ' <em>courtship</em>' : G.faction !== PLAYER_FACTION ? ` <em>${(FACTIONS[G.faction] || fallbackFaction).short}${feast.greeted[gid] ? ' · greeted' : ''}</em>` : '';
+            frow += `<button class="act-btn" type="button" data-act="talk" data-char="${gid}" data-ctx="feast">Speak with ${G.name}${tag}</button>`;
+          }
+          frow += '</div>';
+          html += frow;
+          html += '<div class="town-row"><button class="act-btn" type="button" data-act="feast-end">End the feast</button></div>';
         }
       }
       // Any settlement you own, village or city, can be granted to one of your lords as a fief.
@@ -3545,6 +3698,27 @@ export function createCampaign(opts = {}) {
         html += `<div class="town-note">Allied with the Grey. ${f.short}'s war parties fight beside yours, and you cannot raid or storm their lands. Break the alliance in the Diplomacy panel to attack them.</div>`;
       } else {
         html += `<div class="town-note">At peace with ${f.short}. Their war parties keep to their own lands, and you cannot raid this ${p.kind} while the peace holds. Declare war in the Diplomacy panel to attack.</div>`;
+      }
+      // A guest at a rival capital: the king, the lady and the captain of the castle hold
+      // court here. Speak with them in person: kind words can win a lady's heart.
+      if (p.kind === 'town' && p.capital) {
+        const ladyC = COURTS[p.owner];
+        let crow = '<div class="town-row"><span class="town-row-label">Court</span>';
+        let hereCount = 0;
+        for (const [id, C] of Object.entries(LETTER_CHARACTERS)) {
+          if (C.faction !== p.owner) continue;
+          const isKing = C.role === 'king' && ladyC && id === ladyC.kingId;
+          const isKeep = C.role === 'keep' && C.capitalId === p.id;
+          const isLady = C.role === 'lady' && C.court === p.owner && court[C.court] && court[C.court].status !== 'married';
+          if (!isKing && !isKeep && !isLady) continue;
+          hereCount += 1;
+          crow += `<button class="act-btn" type="button" data-act="talk" data-char="${id}" data-ctx="court">Speak with ${C.name}${isLady ? ' <em>courtship</em>' : ''}</button>`;
+        }
+        crow += '</div>';
+        if (hereCount) {
+          html += crow;
+          html += `<div class="town-note">You are a guest at the court of ${f.leader}. Speak with the king, the lady or the captain of the castle.${ladyC && court[p.owner].status !== 'married' ? ` ${ladyC.lady} is here; kind words and gifts win her heart (courtship ${court[p.owner].value}/100).` : ''}</div>`;
+        }
       }
     } else if (p.kind === 'town') {
       const comes = capitalAid(p).filter((w) => !w.ally);
@@ -3670,12 +3844,16 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
-  function doBuyFood() {
-    if (!openPanelFor || openPanelFor.owner !== PLAYER_FACTION) return false;
-    if (army.gold < FOOD_COST) { townSay('Not enough gold.'); return false; }
-    army.gold -= FOOD_COST;
-    army.food += FOOD_BUY;
-    townSay(`Bought ${FOOD_BUY} food for ${FOOD_COST} gold.`);
+  function doBuyFood(kind) {
+    const F = FOODS[kind];
+    const p = openPanelFor;
+    if (!p || p.owner !== PLAYER_FACTION || !F) return false;
+    const n = FOOD_RULES.buyAmount;
+    const cost = F.value * n;
+    if (army.gold < cost) { townSay(`Not enough gold. ${n} ${F.name} costs ${cost} gold.`); return false; }
+    army.gold -= cost;
+    addFood(kind, n);
+    townSay(`Bought ${n} ${F.name} for ${cost} gold. It keeps ${F.keeps} days.`);
     sfxc('coin');
     save();
     return true;
@@ -3832,7 +4010,7 @@ export function createCampaign(opts = {}) {
     const a = ITEMS[army.armor];
     $('party-stats').innerHTML =
       `<div class="party-stat">Gold<b>${army.gold}</b></div>` +
-      `<div class="party-stat">Food<b>${army.food}</b></div>` +
+      `<div class="party-stat">Food<b>${foodTotal()}</b></div>` +
       `<div class="party-stat">Troops<b>${total}/${maxTroops()}</b></div>` +
       `<div class="party-stat">Eat a day<b>${foodPerDay()} food</b></div>`;
     let roster = `<div class="party-line"><span>${RECRUIT.plural}</span><b>${army.recruits || 0}</b></div>`;
@@ -3846,6 +4024,9 @@ export function createCampaign(opts = {}) {
       const note = ap.alive ? `${warbandTotal(ap)} men` : `raising a new host, back in ${left} ${left === 1 ? 'day' : 'days'}`;
       roster += `<div class="party-line"><span>Lord</span><b>${ap.name} · ${note}</b></div>`;
     }
+    const foodBits = Object.keys(FOODS).filter((k) => (army.foodStock[k] || 0) > 0)
+      .map((k) => `${FOODS[k].name} ×${army.foodStock[k]} (${foodDaysLeft(k)} ${foodDaysLeft(k) === 1 ? 'day' : 'days'})`);
+    roster += `<div class="party-line"><span>Food keeps</span><b>${foodBits.length ? foodBits.join(' · ') : 'no food'}</b></div>`;
     if (army.prisoners > 0) roster += `<div class="party-line"><span>Prisoners</span><b>${army.prisoners}</b></div>`;
     for (const id of army.captiveLords) {
       const ep = enemyParties.find((e) => e.id === id);
@@ -3919,6 +4100,7 @@ export function createCampaign(opts = {}) {
     if (ordersFor) renderOrdersPanel();
     if (diplomacyOpen) renderDiplomacyPanel();
     if (lettersOpen) renderCourierPanel();
+    if (talk.open) renderTalkPanel();
   }
 
   // Pause on the map: time and war parties stop until you resume.
@@ -4487,9 +4669,12 @@ export function createCampaign(opts = {}) {
       }
       row += '</div>';
       html += row;
-      // Courtship of the kingdom's noble daughter.
+      // Courtship of the kingdom's noble daughter. Courtship is won in person: ride to her
+      // father's capital, speak with her, and choose your words. Gifts can still be sent.
       if (C && cs && d.status !== 'conquered') {
         const K = COURTSHIP_RULES;
+        const cap = byId.get(C.capital);
+        const capName = cap ? cap.name : 'her father’s capital';
         if (cs.status === 'married') {
           const stayLine = cs.value >= K.warStayNeed
             ? `Your courtship is ${cs.value}, high enough that she will stay loyal if war comes again.`
@@ -4497,19 +4682,20 @@ export function createCampaign(opts = {}) {
           if (d.status === 'war') {
             html += `<div class="town-note">Married to ${C.lady}. She lives with you in Grey City and has stayed loyal through the war. Her voice still softens her father's court: peace needs favour ${pNeed}. ${stayLine}</div>`;
           } else {
-            html += `<div class="town-note">Married to ${C.lady}. She lives with you in Grey City. Her father's court hears you sooner: peace needs favour ${pNeed}, an alliance needs favour ${aNeed}, and favour grows faster in peace. ${stayLine} You can still raise courtship with a gift or a visit.</div>`;
+            html += `<div class="town-note">Married to ${C.lady}. She lives with you in Grey City. Her father's court hears you sooner: peace needs favour ${pNeed}, an alliance needs favour ${aNeed}, and favour grows faster in peace. ${stayLine} You can still raise courtship by speaking with her in person in Grey City.</div>`;
           }
           const cgOff = army.gold < K.giftCost || cs.giftDay === day;
           html += `<div class="town-row">` +
             `<button class="act-btn" type="button" data-dip="cgift" data-faction="${f}"${cgOff ? ' disabled' : ''}>Gift to ${C.lady.split(' ')[1] || C.lady} <em>${K.giftCost} gold · +${K.giftGain} courtship${cs.giftDay === day ? ' · sent today' : ''}</em></button>` +
-            `<button class="act-btn" type="button" data-dip="cvisit" data-faction="${f}"${army.gold < K.visitCost || cs.visitDay === day ? ' disabled' : ''}>Spend time together <em>${K.visitCost} gold · +${K.visitGain} courtship${cs.visitDay === day ? ' · visited today' : ''}</em></button>` +
             '</div>';
         } else {
-          html += `<div class="town-note">Win the hand of ${C.lady} to raise your favour with ${F.short} and make peace and alliance easier. A courtship gift costs ${K.giftCost} gold (+${K.giftGain} courtship, +${K.giftFavour} favour), a visit costs ${K.visitCost} gold (+${K.visitGain} courtship). One of each a day. She will hear a proposal at courtship ${K.marryNeed}; the dowry is ${K.marryTribute} gold. If war later comes with her homeland, she stays loyal while courtship is ${K.warStayNeed} or more.</div>`;
+          const talkLine = d.status === 'war'
+            ? `You are at war with ${F.short}. Make peace before you ride to ${capName} to see ${C.lady}.`
+            : `Win the hand of ${C.lady} in person. She holds court in ${capName}: ride there and ask to speak with her. Greet her, pay her a compliment or tell her of your court for +${K.greetGain} to +${K.complimentGain} courtship a day (once each), or bring a gift (${K.giftCost} gold, +${K.giftGain} courtship, +${K.giftFavour} favour). She will hear a proposal at courtship ${K.marryNeed}; the dowry is ${K.marryTribute} gold. If war later comes with her homeland, she stays loyal while courtship is ${K.warStayNeed} or more.`;
+          html += `<div class="town-note">${talkLine}</div>`;
           const cgOff = army.gold < K.giftCost || cs.giftDay === day;
           html += `<div class="town-row">` +
             `<button class="act-btn" type="button" data-dip="cgift" data-faction="${f}"${cgOff ? ' disabled' : ''}>Court gift to ${C.lady.split(' ')[1] || C.lady} <em>${K.giftCost} gold · +${K.giftGain} courtship${cs.giftDay === day ? ' · sent today' : ''}</em></button>` +
-            `<button class="act-btn" type="button" data-dip="cvisit" data-faction="${f}"${army.gold < K.visitCost || cs.visitDay === day ? ' disabled' : ''}>Pay a visit <em>${K.visitCost} gold · +${K.visitGain} courtship${cs.visitDay === day ? ' · visited today' : ''}</em></button>` +
             `<button class="act-btn" type="button" data-dip="marry" data-faction="${f}"${army.gold < K.marryTribute || cs.value < K.marryNeed || d.status === 'war' ? ' disabled' : ''}>Propose marriage <em>${K.marryTribute} gold${cs.value < K.marryNeed ? ` · needs courtship ${K.marryNeed}` : d.status === 'war' ? ' · make peace first' : ''}</em></button>` +
             '</div>';
         }
@@ -4714,9 +4900,11 @@ export function createCampaign(opts = {}) {
 
   // Say a courtship message in whichever panel is open.
   function courtSay(msg) {
+    if (talk.open) talkMsg = msg;
     if (openPanelFor) townSay(msg);
     else if (diplomacyOpen) diplomacySay(msg);
     if (openPanelFor) { /* townSay already refreshed the town panel */ }
+    else if (talk.open) { renderTalkPanel(); updateHud(); }
     else { updateHud(); if (diplomacyOpen) renderDiplomacyPanel(); }
   }
   function doCourtGift(faction) {
@@ -4725,7 +4913,8 @@ export function createCampaign(opts = {}) {
     const F = FACTIONS[faction];
     const K = COURTSHIP_RULES;
     const pOk = openPanelFor && openPanelFor.owner === PLAYER_FACTION && openPanelFor.capital;
-    if (!C || !cs || !F || dip[faction].status === 'conquered' || !(diplomacyOpen || pOk)) return false;
+    const tOk = talk.open && talk.charId === C.ladyId;
+    if (!C || !cs || !F || dip[faction].status === 'conquered' || !(diplomacyOpen || pOk || tOk)) return false;
     if (cs.giftDay === day) { courtSay(`You already sent a gift to ${C.lady} today.`); return false; }
     if (army.gold < K.giftCost) { courtSay(`A courtship gift costs ${K.giftCost} gold. You have ${army.gold}.`); return false; }
     army.gold -= K.giftCost;
@@ -4735,7 +4924,7 @@ export function createCampaign(opts = {}) {
     const note = bumpRelation(faction, K.giftFavour);
     const msg = cs.status === 'married'
       ? `You gave a gift of ${K.giftCost} gold to your wife, ${C.lady}. Courtship is now ${cs.value}.${note}`
-      : `You sent a gift of ${K.giftCost} gold to ${C.lady}. Courtship is now ${cs.value}.${note}`;
+      : `You give ${C.lady} a gift of ${K.giftCost} gold. Courtship is now ${cs.value}.${note}`;
     sfxc('coin');
     courtSay(msg);
     showToast(msg);
@@ -4743,46 +4932,308 @@ export function createCampaign(opts = {}) {
     refreshPanels();
     return true;
   }
-  function doCourtVisit(faction) {
-    const C = COURTS[faction];
-    const cs = court[faction];
-    const F = FACTIONS[faction];
-    const K = COURTSHIP_RULES;
-    const pOk = openPanelFor && openPanelFor.owner === PLAYER_FACTION && openPanelFor.capital;
-    if (!C || !cs || !F || dip[faction].status === 'conquered' || !(diplomacyOpen || pOk)) return false;
-    if (cs.visitDay === day) { courtSay(`You already spent time with ${C.lady} today.`); return false; }
-    if (army.gold < K.visitCost) { courtSay(`A visit costs ${K.visitCost} gold in gifts and escort. You have ${army.gold}.`); return false; }
-    army.gold -= K.visitCost;
-    cs.visitDay = day;
-    cs.value = Math.min(100, cs.value + K.visitGain);
-    if (cs.status === 'none') cs.status = 'courting';
-    const willWrite = cs.status === 'married' ? false : queueLadyLetter(faction);
-    const msg = cs.status === 'married'
-      ? `You spent the day with your wife, ${C.lady}. Courtship is now ${cs.value}.`
-      : `You paid a visit to ${C.lady}. Courtship is now ${cs.value}.${willWrite ? ' She will send a letter by courier.' : ''}`;
-    sfxc('coin');
-    courtSay(msg);
-    showToast(msg);
-    save();
-    refreshPanels();
+  // ---------------------------------------------------------- Talk and meetings
+  // Face-to-face talk. You can speak with a lady at her court (or at a feast), with a
+  // king, with a guest at the feast, or with the leader of a war party you meet on the
+  // map. Words can raise courtship or favour once a day; gifts and proposals work here too.
+  let talkMsg = '';
+  function talkSay(msg) {
+    talkMsg = msg;
+    renderTalkPanel();
+    updateHud();
+  }
+  function teamNation(faction) {
+    return (FACTIONS[faction] || fallbackFaction).short || '';
+  }
+  // The character who leads a war party (the warband's id or its captain's name).
+  function partyCharId(ep) {
+    if (!ep) return null;
+    if (LETTER_CHARACTERS[ep.id] && LETTER_CHARACTERS[ep.id].faction !== PLAYER_FACTION) return ep.id;
+    if (ep.captain) {
+      for (const id of Object.keys(LETTER_CHARACTERS)) {
+        if (LETTER_CHARACTERS[id].name === ep.captain) return id;
+      }
+    }
+    return null;
+  }
+  function talkIntroText(charId) {
+    const C = letterChar(charId);
+    if (!C) return '';
+    if (C.role === 'lady' && C.court) {
+      const cs = court[C.court];
+      const F = FACTIONS[C.faction];
+      if (cs && cs.status === 'married') return `Your wife, ${C.name}, smiles as you come in. Courtship ${cs.value}/100.`;
+      if (cs && cs.value > 0) return `${C.name} rises to greet you. Courtship ${cs.value}/100.`;
+      return `${C.name} turns from her ladies and looks at you. She is ${COURTS[C.court] ? COURTS[C.court].kin : 'of the court'}.`;
+    }
+    if (C.faction === PLAYER_FACTION) {
+      return talk.context === 'feast' ? `${C.name} raises a cup to you. ‘A fine day in the pit, my king.’` : `${C.name} nods to you.`;
+    }
+    const d = dip[C.faction];
+    const F = FACTIONS[C.faction];
+    if (C.role === 'king') {
+      if (d && d.status === 'war') return `${C.name}, ${C.title}, looks at you coldly across the hall. ${F.short} and the Grey are at war. Favour ${d.relation}.`;
+      if (d && d.status === 'alliance') return `${C.name}, ${C.title}, greets you warmly. ${F.short} and the Grey are allies. Favour ${d.relation}.`;
+      return `${C.name}, ${C.title}, greets you from his high seat. ${F.short} and the Grey are at peace. Favour ${d ? d.relation : 0}.`;
+    }
+    const stance = d && d.status === 'war' ? `You are at war with ${F.short}.` : d && d.status === 'alliance' ? `${F.short} is an ally of the Grey.` : `You are at peace with ${F.short}.`;
+    return `${C.name} watches you come closer. ${stance}`;
+  }
+  // Favour you can win by greeting this character: once a day, or once per guest at a feast.
+  function talkGreetInfo(C) {
+    if (!C || C.faction === PLAYER_FACTION) return { rival: false, gain: 0, done: false };
+    const d = dip[C.faction];
+    if (!d || d.status === 'conquered') return { rival: false, gain: 0, done: false };
+    const atFeast = talk.context === 'feast' && !!feast;
+    const done = atFeast ? !!feast.greeted[talk.charId] : talkGreetDays[talk.charId] === day;
+    return { rival: true, gain: d.status === 'war' ? 1 : 2, done };
+  }
+  function talkNewsText(C) {
+    const d = C.faction === PLAYER_FACTION ? null : dip[C.faction];
+    if (!d) return '‘The realm is quiet, my king. The roads are safe and the markets busy.’';
+    if (d.status === 'war') return '‘My captains ride by night. You will hear from us soon enough.’';
+    if (d.status === 'alliance') return `‘The Grey and ${teamNation(C.faction)} ride together. Long may it last.’`;
+    return '‘Trade grows between our lands. That is worth more than a war.’';
+  }
+  function talkCourtText(C) {
+    const d = dip[C.faction];
+    const F = FACTIONS[C.faction];
+    if (!d) return '';
+    if (d.status === 'conquered') return '‘There is nothing left to treat with.’';
+    if (d.status === 'war') {
+      const need = peaceNeedFor(C.faction);
+      return d.relation >= need
+        ? '‘You speak of peace, and I will listen. Put your terms in writing through your Diplomacy panel.’'
+        : `‘First mend the harm between us. Favour is ${d.relation}; I will hear of peace at ${need}.’`;
+    }
+    if (d.status === 'peace') {
+      const need = allianceNeedFor(C.faction);
+      return d.relation >= need
+        ? `‘An alliance with the Grey? You honour ${F.short}. Send the offer through your Diplomacy panel and I will sign it.’`
+        : `‘An alliance is a grave step. Favour is ${d.relation}; I would swear it at ${need}.’`;
+    }
+    return '‘Our alliance holds, Owen Grayson. I do not break my oaths.’';
+  }
+  function openTalk(charId, context = 'court', optsIn = {}) {
+    const C = letterChar(charId);
+    if (!active || !C) return false;
+    talk.open = true;
+    talk.mode = 'char';
+    talk.charId = charId;
+    talk.context = context;
+    talk.partyId = (optsIn && optsIn.partyId) || null;
+    talkMsg = '';
+    talk.text = '';
+    sfxc('page');
+    renderTalkPanel();
+    updateHud();
     return true;
+  }
+  function closeTalk() {
+    if (!talk.open) return false;
+    talk.open = false;
+    talkMsg = '';
+    sfxc('click');
+    const el = $('talk-panel');
+    if (el) el.classList.add('hidden');
+    updateHud();
+    return true;
+  }
+  // Meet a war party on the map: choose to talk or to attack.
+  function openMeetParty(epOrId) {
+    const ep = typeof epOrId === 'string' ? warbands().find((e) => e.id === epOrId) : epOrId;
+    if (!active || !ep || !ep.alive || mapBlocked()) return false;
+    if (ep.ally) { openOrders(ep); return false; }
+    talk.open = true;
+    talk.mode = 'meet';
+    talk.partyId = ep.id;
+    talk.charId = null;
+    talk.context = 'map';
+    talkMsg = '';
+    talk.text = '';
+    sfxc('page');
+    renderTalkPanel();
+    updateHud();
+    return true;
+  }
+  function renderTalkPanel() {
+    const el = $('talk-panel');
+    if (!el) return;
+    if (!talk.open) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const $eb = $('talk-eyebrow');
+    const $nm = $('talk-name');
+    const $tx = $('talk-text');
+    const $ac = $('talk-actions');
+    const $st = $('talk-status');
+    if (talk.mode === 'meet') {
+      const ep = enemyParties.find((e) => e.id === talk.partyId);
+      if (!ep || !ep.alive) { talk.open = false; el.classList.add('hidden'); return; }
+      const F = ep.factionDef || fallbackFaction;
+      const atWar = atWarWithGrey(ep.faction);
+      const stance = atWar ? `You are at war with ${F.short}.`
+        : dipStatus(ep.faction) === 'alliance' ? `${F.short} is an ally of the Grey.` : `You are at peace with ${F.short}.`;
+      $eb.textContent = `${ep.role === 'lord' ? 'Lord' : 'Captain'} of ${F.name} · ${enemyTotal(ep)} men`;
+      $nm.textContent = ep.name;
+      $tx.textContent = `${ep.name} reins in and looks you over. ${stance} You can talk, or draw steel if you are at war.`;
+      $ac.innerHTML = '<div class="town-row">' +
+        `<button class="act-btn" type="button" data-talk="open">Talk with ${ep.captain || ep.name}</button>` +
+        `<button class="act-btn war" type="button" data-talk="attack"${atWar ? '' : ' disabled'}>Attack <em>${atWar ? 'Battle' : 'at peace'}</em></button>` +
+        '</div>';
+      $st.textContent = talkMsg;
+      return;
+    }
+    const C = letterChar(talk.charId);
+    if (!C) { talk.open = false; el.classList.add('hidden'); return; }
+    $eb.textContent = talk.context === 'feast' ? `At the feast · ${C.title}` : talk.context === 'map' ? `On the road · ${C.title}` : `At court · ${C.title}`;
+    $nm.textContent = C.name;
+    $tx.textContent = talk.text || talkIntroText(talk.charId);
+    let html = '';
+    if (C.role === 'lady' && C.court) {
+      const cs = court[C.court];
+      const K = COURTSHIP_RULES;
+      const f = C.court;
+      const d = dip[f];
+      const greetDone = cs.greetDay === day;
+      const compDone = cs.complimentDay === day;
+      const storyDone = cs.storyDay === day;
+      const giftDone = cs.giftDay === day;
+      html += '<div class="town-row">' +
+        `<button class="act-btn" type="button" data-talk="greet"${greetDone ? ' disabled' : ''}>Greet her warmly <em>+${K.greetGain} courtship${greetDone ? ' · done today' : ''}</em></button>` +
+        `<button class="act-btn" type="button" data-talk="compliment"${compDone ? ' disabled' : ''}>Pay her a compliment <em>+${K.complimentGain} courtship${compDone ? ' · done today' : ''}</em></button>` +
+        `<button class="act-btn" type="button" data-talk="story"${storyDone ? ' disabled' : ''}>Tell her of your court <em>+${K.storyGain} courtship${storyDone ? ' · done today' : ''}</em></button>` +
+        '</div><div class="town-row">' +
+        `<button class="act-btn" type="button" data-talk="gift"${army.gold < K.giftCost || giftDone ? ' disabled' : ''}>Give her a gift <em>${K.giftCost} gold · +${K.giftGain} courtship${giftDone ? ' · given today' : ''}</em></button>` +
+        '<button class="act-btn" type="button" data-talk="home">Ask about her homeland</button>' +
+        `<button class="act-btn" type="button" data-talk="ask"${army.gold < K.marryTribute || cs.value < K.marryNeed || (d && d.status === 'war') || cs.status === 'married' ? ' disabled' : ''}>Ask for her hand <em>${cs.status === 'married' ? 'already married' : `${K.marryTribute} gold${cs.value < K.marryNeed ? ` · needs courtship ${K.marryNeed}` : d && d.status === 'war' ? ' · make peace first' : ''}`}</em></button>` +
+        '</div>';
+    } else {
+      const gi = talkGreetInfo(C);
+      const d = C.faction === PLAYER_FACTION ? null : dip[C.faction];
+      const note = gi.rival ? ` <em>+${gi.gain} favour${gi.done ? ' · done' : ''}</em>` : '';
+      html += '<div class="town-row">' +
+        `<button class="act-btn" type="button" data-talk="greet"${gi.done ? ' disabled' : ''}>Greet him warmly${note}</button>` +
+        '<button class="act-btn" type="button" data-talk="news">Ask the news</button>' +
+        (C.role === 'king' && d && d.status !== 'conquered'
+          ? `<button class="act-btn" type="button" data-talk="court">Speak of ${d.status === 'war' ? 'peace' : d.status === 'peace' ? 'an alliance' : 'the alliance'}</button>` : '') +
+        '</div>';
+    }
+    $ac.innerHTML = html;
+    $st.textContent = talkMsg;
+  }
+  // Run a talk-panel button: 'open', 'attack', 'bye', or a conversation choice.
+  function doTalk(action) {
+    if (!talk.open) return false;
+    if (action === 'open') {
+      const ep = enemyParties.find((e) => e.id === talk.partyId);
+      if (!ep) return false;
+      const cid = partyCharId(ep);
+      if (!cid) { talkSay('He has no mind for talk.'); return false; }
+      return openTalk(cid, 'map', { partyId: ep.id });
+    }
+    if (action === 'attack') {
+      const ep = enemyParties.find((e) => e.id === talk.partyId);
+      if (!ep) return false;
+      if (!atWarWithGrey(ep.faction)) { talkSay(`You are at peace with ${teamNation(ep.faction)}. Declare war in the Diplomacy panel to attack.`); return false; }
+      talk.open = false;
+      const el = $('talk-panel');
+      if (el) el.classList.add('hidden');
+      updateHud();
+      return chaseParty(ep);
+    }
+    if (action === 'bye') return closeTalk();
+    const C = letterChar(talk.charId);
+    if (!C) return false;
+    if (C.role === 'lady' && C.court) {
+      const f = C.court;
+      const cs = court[f];
+      const K = COURTSHIP_RULES;
+      const L = LADY_TALK[f] || {};
+      const name = C.name;
+      if (action === 'greet' || action === 'compliment' || action === 'story') {
+        const field = action === 'greet' ? 'greetDay' : action === 'compliment' ? 'complimentDay' : 'storyDay';
+        const gain = action === 'greet' ? K.greetGain : action === 'compliment' ? K.complimentGain : K.storyGain;
+        if (cs[field] === day) { talkSay('You have already won all you can from that today. Speak of something else, or come again tomorrow.'); return false; }
+        cs[field] = day;
+        cs.value = Math.min(100, cs.value + gain);
+        const first = cs.status === 'none';
+        if (cs.status === 'none') cs.status = 'courting';
+        let willWrite = false;
+        if (cs.status !== 'married' && cs.letterDay !== day) {
+          willWrite = queueLadyLetter(f);
+          if (willWrite) cs.letterDay = day;
+        }
+        talk.text = L[action] || '';
+        sfxc('good');
+        talkSay(`Courtship with ${name} is now ${cs.value}/100 (+${gain}).${first ? ' She has agreed to let you court her.' : ''}${willWrite ? ' She will send a letter by courier.' : ''}`);
+        save();
+        refreshPanels();
+        return true;
+      }
+      if (action === 'gift') {
+        if (doCourtGift(f)) talk.text = L.gift || '';
+        else if (!talkMsg) talkSay('You cannot give a gift now.');
+        renderTalkPanel();
+        return true;
+      }
+      if (action === 'home') {
+        talk.text = L.home || 'She tells you of her homeland.';
+        talkMsg = '';
+        renderTalkPanel();
+        return true;
+      }
+      if (action === 'ask') {
+        if (doProposeMarriage(f)) { talk.text = `‘Yes,’ ${name} says. ‘I will come with you to Grey City.’`; }
+        renderTalkPanel();
+        return true;
+      }
+      return false;
+    }
+    if (action === 'greet') {
+      const gi = talkGreetInfo(C);
+      if (gi.done) { talkSay(`You have already won favour with ${C.name} today.`); return false; }
+      if (C.faction === PLAYER_FACTION) {
+        talk.text = talk.context === 'feast' ? '‘A fine day in the pit, my king. The men will talk of these games for a year.’' : '‘My king.’';
+        talkMsg = '';
+        renderTalkPanel();
+        return true;
+      }
+      const d = dip[C.faction];
+      const F = FACTIONS[C.faction];
+      if (talk.context === 'feast' && feast) feast.greeted[talk.charId] = true;
+      else talkGreetDays[talk.charId] = day;
+      const note = bumpRelation(C.faction, gi.gain);
+      const line = C.role === 'king'
+        ? (d.status === 'war' ? '‘Words are cheap, Owen Grayson. Show me deeds.’' : d.status === 'alliance' ? `‘The Grey and ${F.short} stand together. Let us drink to it.’` : '‘You are welcome at my table, King Owen. May the peace last.’')
+        : (d.status === 'war' ? '‘We can speak, but my sword stays loose in its scabbard.’' : '‘Well met, King Owen. The road is long from Grey City.’');
+      talk.text = line;
+      sfxc('good');
+      talkSay(`Favour with ${F.short} is now ${d.relation} (+${gi.gain}).${note}`);
+      save();
+      refreshPanels();
+      return true;
+    }
+    if (action === 'news') { talk.text = talkNewsText(C); talkMsg = ''; renderTalkPanel(); return true; }
+    if (action === 'court') { talk.text = talkCourtText(C); talkMsg = ''; renderTalkPanel(); return true; }
+    return false;
   }
   function doProposeMarriage(faction) {
     const C = COURTS[faction];
     const cs = court[faction];
     const F = FACTIONS[faction];
     const K = COURTSHIP_RULES;
+    const say = (m) => { if (talk.open) talkMsg = m; else diplomacySay(m); };
     if (!C || !cs || !F || dip[faction].status === 'conquered') return false;
-    if (cs.status === 'married') { diplomacySay(`You are already married to ${C.lady}.`); return false; }
-    if (cs.value < K.marryNeed) { diplomacySay(`${C.lady} will not hear a proposal yet. Raise your courtship to ${K.marryNeed}; it is ${cs.value} now.`); return false; }
-    if (dip[faction].status === 'war') { diplomacySay(`Make peace with ${F.short} before you ask for ${C.lady}'s hand.`); return false; }
-    if (army.gold < K.marryTribute) { diplomacySay(`The dowry is ${K.marryTribute} gold. You have ${army.gold}.`); return false; }
+    if (cs.status === 'married') { say(`You are already married to ${C.lady}.`); return false; }
+    if (cs.value < K.marryNeed) { say(`${C.lady} will not hear a proposal yet. Raise your courtship to ${K.marryNeed}; it is ${cs.value} now.`); return false; }
+    if (dip[faction].status === 'war') { say(`Make peace with ${F.short} before you ask for ${C.lady}'s hand.`); return false; }
+    if (army.gold < K.marryTribute) { say(`The dowry is ${K.marryTribute} gold. You have ${army.gold}.`); return false; }
     army.gold -= K.marryTribute;
     cs.status = 'married';
     const note = bumpRelation(faction, K.marryRelation);
     const msg = `You married ${C.lady} of ${F.short}! She now lives with you in Grey City. The dowry of ${K.marryTribute} gold is paid. Favour with ${F.short} is now ${dip[faction].relation}; peace needs favour ${peaceNeedFor(faction)} and an alliance needs favour ${allianceNeedFor(faction)}.${note}`;
     sfxc('good');
-    diplomacySay(msg);
+    say(msg);
     showToast(msg);
     pendingReport = msg;
     lastReport = pendingReport;
@@ -5660,7 +6111,7 @@ export function createCampaign(opts = {}) {
         const food = 4 + Math.floor(Math.random() * 5);
         const goods = lord ? 2 : 1;
         army.gold += gold;
-        army.food += food;
+        addFood(FOOD_RULES.lootKind, food);
         addItem(good, goods);
         const prisoners = takePrisoners();
         let lordNote = '';
@@ -5735,7 +6186,7 @@ export function createCampaign(opts = {}) {
         const food = 5 + Math.floor(Math.random() * 4);
         const good = p.lootGood || 'fish';
         army.gold += gold;
-        army.food += food;
+        addFood(FOOD_RULES.lootKind, food);
         addItem(good, 1);
         p.raidedDay = day;
         p.garrison = zeroGarrison();
@@ -5878,7 +6329,7 @@ export function createCampaign(opts = {}) {
           const food = 4 + Math.floor(Math.random() * 5);
           const goods = lord ? 2 : 1;
           army.gold += gold;
-          army.food += food;
+          addFood(FOOD_RULES.lootKind, food);
           addItem(good, goods);
           let lordNote = '';
           if (ep) {
@@ -5991,7 +6442,7 @@ export function createCampaign(opts = {}) {
         const gold = lootGold(140 + Math.floor(Math.random() * 40));
         const food = 14;
         army.gold += gold;
-        army.food += food;
+        addFood(FOOD_RULES.lootKind, food);
         addItem('relic', 1);
         if (p.lootGood) addItem(p.lootGood, 2);
         // A capital takes its whole kingdom with it: every city and village changes to the
@@ -6111,34 +6562,50 @@ export function createCampaign(opts = {}) {
       return { result, rows, report };
     }
 
-    // ----- Tournament: three rounds of duels in one of your towns.
+    // ----- Tournament: rounds of duels in one of your towns.
     if (fight.type === 'tournament') {
       const p = byId.get(fight.placeId);
-      const round = clamp(Math.floor(fight.round || 1), 1, TOURNAMENT_ROUNDS);
+      const rounds = Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS));
+      const round = clamp(Math.floor(fight.round || 1), 1, rounds);
       const place = p ? p.name : 'the town';
+      const grand = !!fight.grand;
+      const prize = fight.prize || (grand ? GRAND_TOURNAMENT.prize : TOURNAMENT_PRIZE);
+      // The feast follows the last round of a grand tournament, win or lose.
+      const startFeast = () => {
+        const guests = (fight.guests && fight.guests.length ? fight.guests : grandGuests().accepted).slice();
+        feast = { placeId: fight.placeId, guests, greeted: {} };
+      };
+      const feastNote = () => {
+        if (!grand || !feast) return '';
+        const names = feast.guests.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+        return ` The feast is under way in the great hall: ${names.join(', ')}. Stay in ${place} to speak with every guest.`;
+      };
       if (result === 'victory') {
-        if (round < TOURNAMENT_ROUNDS) {
+        if (round < rounds) {
           if (tournament && tournament.placeId === fight.placeId) tournament.round = round + 1;
           const xp = xpRow(15 + round * 10);
-          report = `You won round ${round} of ${TOURNAMENT_ROUNDS} of the tournament at ${place}! Next: round ${round + 1}.`;
-          rows.push({ label: 'Tournament', value: `Round ${round} of ${TOURNAMENT_ROUNDS} won` });
+          report = `You won round ${round} of ${rounds} of the ${grand ? 'grand ' : ''}tournament at ${place}! Next: round ${round + 1}.`;
+          rows.push({ label: 'Tournament', value: `Round ${round} of ${rounds} won` });
           rows.push(xp);
         } else {
-          const prize = fight.prize || TOURNAMENT_PRIZE;
           army.gold += prize;
           tournament = null;
-          const xp = xpRow(60);
-          report = `You won the tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.`;
+          if (grand) startFeast();
+          const xp = xpRow(grand ? 100 : 60);
+          report = `You won the ${grand ? 'grand ' : ''}tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`;
           rows.push({ label: 'Tournament', value: `Champion of ${place}` });
           rows.push({ label: 'Prize', value: `${prize} gold` });
+          if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
           rows.push(xp);
           sfxc('coin');
         }
         if (p) atTown = p;
       } else {
         tournament = null;
-        report = `You were knocked out in round ${round} of the tournament at ${place}. The entry fee is lost.`;
-        rows.push({ label: 'Tournament', value: `Out in round ${round} of ${TOURNAMENT_ROUNDS}` });
+        if (grand) startFeast();
+        report = `You were knocked out in round ${round} of the ${grand ? 'grand ' : ''}tournament at ${place}. The entry fee is lost.${feastNote()}`;
+        rows.push({ label: 'Tournament', value: `Out in round ${round} of ${rounds}` });
+        if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
         if (p) atTown = p;
       }
       lastReport = report;
@@ -6229,9 +6696,67 @@ export function createCampaign(opts = {}) {
     }
     if (army.gold < TOURNAMENT_ENTRY) { townSay(`The entry fee is ${TOURNAMENT_ENTRY} gold. You have ${army.gold}.`); return false; }
     army.gold -= TOURNAMENT_ENTRY;
-    tournament = { placeId: p.id, round: 1 };
+    tournament = { placeId: p.id, round: 1, grand: false, rounds: TOURNAMENT_ROUNDS, prize: TOURNAMENT_PRIZE, guests: [] };
     townSay(`A tournament is called at ${p.name}! The entry fee of ${TOURNAMENT_ENTRY} gold is paid. Fight in the fighting pit: two melee rounds, then a free-for-all. The last fighter standing is champion and wins ${TOURNAMENT_PRIZE} gold.`);
     sfxc('horn');
+    save();
+    renderTownPanel();
+    updateHud();
+    return true;
+  }
+  // Who comes to a grand tournament at Grey City: your own lords and captain, and for every
+  // kingdom at peace (or allied) its king, its lady (if not yet married) and the captain of
+  // its castle. A kingdom at war with the Grey sends no one.
+  function grandGuests() {
+    const accepted = ['noah', 'amin', 'aldric'];
+    const declined = [];
+    for (const f of DIP_FACTIONS) {
+      const d = dip[f];
+      const F = FACTIONS[f];
+      if (!d || !F || d.status === 'conquered') continue;
+      if (d.status === 'war') { declined.push({ faction: f, name: F.leader }); continue; }
+      const C = COURTS[f] || {};
+      if (C.kingId && LETTER_CHARACTERS[C.kingId]) accepted.push(C.kingId);
+      if (C.ladyId && LETTER_CHARACTERS[C.ladyId] && court[f] && court[f].status !== 'married') accepted.push(C.ladyId);
+      for (const id of Object.keys(LETTER_CHARACTERS)) {
+        const G = LETTER_CHARACTERS[id];
+        if (G.role === 'keep' && G.faction === f) accepted.push(id);
+      }
+    }
+    return { accepted, declined };
+  }
+  // Plan a grand tournament at Grey City: five rounds, guests from every kingdom at peace,
+  // a bigger prize and a feast in the great hall afterwards.
+  function doStartGrandTournament() {
+    const p = openPanelFor;
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || p.id !== 'grey-city') return false;
+    if (tournament) {
+      const other = byId.get(tournament.placeId);
+      townSay(`A tournament is already under way at ${other ? other.name : 'another town'}.`);
+      return false;
+    }
+    if (feast) { townSay('A feast is already under way. End it before you plan another grand tournament.'); return false; }
+    if (army.gold < GRAND_TOURNAMENT.cost) { townSay(`Planning a grand tournament costs ${GRAND_TOURNAMENT.cost} gold. You have ${army.gold}.`); return false; }
+    army.gold -= GRAND_TOURNAMENT.cost;
+    const g = grandGuests();
+    tournament = { placeId: p.id, round: 1, grand: true, rounds: GRAND_TOURNAMENT.rounds, prize: GRAND_TOURNAMENT.prize, guests: g.accepted };
+    const names = g.accepted.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+    const no = g.declined.map((x) => `${x.name} of ${FACTIONS[x.faction].short}`);
+    townSay(`A grand tournament is called at ${p.name}! Messengers ride to every kingdom. Guests: ${names.join(', ')}.${no.length ? ` No answer from ${no.join(', ')}: they are at war with the Grey.` : ''} Five rounds in the fighting pit, then a feast in the great hall. The champion wins ${GRAND_TOURNAMENT.prize} gold.`);
+    sfxc('horn');
+    save();
+    renderTownPanel();
+    updateHud();
+    return true;
+  }
+  // End the feast after a grand tournament. The guests ride home.
+  function doEndFeast() {
+    const p = openPanelFor;
+    if (!feast || !p || feast.placeId !== p.id) return false;
+    feast = null;
+    if (talk.open) closeTalk();
+    townSay('The feast ends and the guests ride home.');
+    sfxc('click');
     save();
     renderTownPanel();
     updateHud();
@@ -6240,9 +6765,12 @@ export function createCampaign(opts = {}) {
   function doTournamentFight() {
     const p = openPanelFor;
     if (!p || !tournament || tournament.placeId !== p.id || !opts.onBattle) return false;
+    const grand = !!tournament.grand;
     const fight = {
       type: 'tournament', placeId: p.id, placeName: p.name, round: tournament.round,
-      rounds: TOURNAMENT_ROUNDS, foeFaction: 'atland', prize: TOURNAMENT_PRIZE,
+      rounds: tournament.rounds || TOURNAMENT_ROUNDS, foeFaction: 'atland',
+      prize: tournament.prize || TOURNAMENT_PRIZE, grand,
+      guests: grand && tournament.guests ? [...tournament.guests] : [],
     };
     sfxc('horn');
     exit();
@@ -6447,13 +6975,15 @@ export function createCampaign(opts = {}) {
         }
       }
     }
-    // 4. Food.
+    // 4. Food: each kind you carry ages and may spoil; then the troops eat the kind that
+    // spoils soonest first.
+    const spoiled = spoilFood();
+    if (spoiled.length) parts.push(`${spoiled.join(', ')}.`);
     const need = foodPerDay();
-    if (army.food >= need) {
-      army.food -= need;
+    const meal = eatFood(need);
+    if (meal.enough) {
       parts.push(`Your troops eat ${need} food.`);
     } else {
-      army.food = 0;
       const before = totalTroops();
       loseTroops(Math.max(1, Math.ceil(before * 0.15)));
       const lost = before - totalTroops();
@@ -6491,7 +7021,7 @@ export function createCampaign(opts = {}) {
     for (const f of DIP_FACTIONS) {
       const d = dip[f];
       if (d && d.status === 'peace' && d.relation < DIPLOMACY_RULES.maxRelation) {
-        let drift = DIPLOMACY_RULES.peaceDrift;
+        let drift = DIPLOMACY_RULES.peaceDrift + skillRank('politics');
         if (court[f] && court[f].status === 'married') drift += COURTSHIP_RULES.marriedDriftBonus;
         d.relation = Math.min(DIPLOMACY_RULES.maxRelation, d.relation + drift);
       }
@@ -6684,6 +7214,22 @@ export function createCampaign(opts = {}) {
   function pickAt(clientX, clientY) {
     const hit = groundAt(clientX, clientY);
     if (!hit) return;
+    // A war party or lord close to the tap comes first: meet them and choose to talk or fight.
+    let near = null;
+    let nearD = Infinity;
+    for (const w of warbands()) {
+      if (!w.alive || (!w.ally && w.seen === false)) continue;
+      const d = Math.hypot(hit.x - w.x, hit.z - w.z);
+      if (d <= 3.4 && d < nearD) {
+        near = w;
+        nearD = d;
+      }
+    }
+    if (near) {
+      if (near.ally) openOrders(near);
+      else openMeetParty(near);
+      return;
+    }
     let best = null;
     let bestD = Infinity;
     for (const p of places) {
@@ -6848,6 +7394,16 @@ export function createCampaign(opts = {}) {
       doAnswerLetter(Number(btn.dataset.id), act);
     }
   });
+  const $talkActions = $('talk-actions');
+  if ($talkActions) {
+    $talkActions.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-talk]');
+      if (!btn || btn.disabled || !talk.open) return;
+      doTalk(btn.dataset.talk);
+    });
+  }
+  const talkCloseBtn = $('talk-close-btn');
+  if (talkCloseBtn) talkCloseBtn.addEventListener('click', () => closeTalk());
   $diplomacyActions.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-dip]');
     if (!btn || btn.disabled) return;
@@ -6857,7 +7413,6 @@ export function createCampaign(opts = {}) {
     else if (btn.dataset.dip === 'alliance') doOfferAlliance(f);
     else if (btn.dataset.dip === 'war') doDeclareWar(f);
     else if (btn.dataset.dip === 'cgift') doCourtGift(f);
-    else if (btn.dataset.dip === 'cvisit') doCourtVisit(f);
     else if (btn.dataset.dip === 'marry') doProposeMarriage(f);
   });
   $('camp-zoom-in').addEventListener('click', () => { zoomStep(1.35); sfxc('click'); });
@@ -6872,9 +7427,7 @@ export function createCampaign(opts = {}) {
     if (act === 'recruit') doRecruit(btn.dataset.troop || 'recruit');
     else if (act === 'train') doTrain(btn.dataset.branch);
     else if (act === 'promote') doPromote(btn.dataset.branch, Number(btn.dataset.rank));
-    else if (act === 'wife-gift') doCourtGift(btn.dataset.faction);
-    else if (act === 'wife-visit') doCourtVisit(btn.dataset.faction);
-    else if (act === 'food') doBuyFood();
+    else if (act === 'food') doBuyFood(btn.dataset.food);
     else if (act === 'buy') doBuyItem(btn.dataset.item);
     else if (act === 'sell') doSellGood(btn.dataset.item);
     else if (act === 'sell-prisoners') doSellPrisoners();
@@ -6885,6 +7438,9 @@ export function createCampaign(opts = {}) {
     else if (act === 'siege-cancel') doCancelSiege();
     else if (act === 'tournament') doStartTournament();
     else if (act === 'tournament-fight') doTournamentFight();
+    else if (act === 'grand') doStartGrandTournament();
+    else if (act === 'feast-end') doEndFeast();
+    else if (act === 'talk') openTalk(btn.dataset.char, btn.dataset.ctx || 'court');
     else if (act === 'grant-village') doGrantVillage(openPanelFor.id, btn.dataset.lord);
     else if (act === 'revoke-village') doRevokeVillage(openPanelFor.id);
     else if (act === 'station') doStation(btn.dataset.troop);
@@ -6923,6 +7479,10 @@ export function createCampaign(opts = {}) {
     $ordersPanel.classList.add('hidden');
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    const talkElIn = $('talk-panel');
+    if (talkElIn) talkElIn.classList.add('hidden');
+    talk.open = false;
+    talkMsg = '';
     openPanelFor = null;
     partyOpen = false;
     ordersFor = null;
@@ -6972,6 +7532,10 @@ export function createCampaign(opts = {}) {
     $ordersPanel.classList.add('hidden');
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    const talkElOut = $('talk-panel');
+    if (talkElOut) talkElOut.classList.add('hidden');
+    talk.open = false;
+    talkMsg = '';
     $winPanel.classList.add('hidden');
     $defeatPanel.classList.add('hidden');
     $labels.style.display = '';
@@ -6995,6 +7559,7 @@ export function createCampaign(opts = {}) {
   // Esc or Back: close a panel first, otherwise leave the map.
   function back() {
     if (defeatOpen) return true;
+    if (closeTalk()) return true;
     if (closePause()) return true;
     if (closeWin()) return true;
     if (closeParty()) return true;
@@ -7061,7 +7626,9 @@ export function createCampaign(opts = {}) {
       partyName: PARTY.name,
       resources: {
         gold: army.gold,
-        food: army.food,
+        food: foodTotal(),
+        foodStock: { ...army.foodStock },
+        foodAge: { ...army.foodAge },
         troops: { ...army.troops },
         recruits: army.recruits || 0,
         troopRanks: Object.fromEntries(['foot', 'archer', 'rider'].map((k) => [k, [...(army.troopRanks[k] || [0, 0, 0, 0])]])),
@@ -7142,7 +7709,11 @@ export function createCampaign(opts = {}) {
         }])),
         items: letters.items.map((l) => ({ ...l })),
       },
-      tournament: tournament ? { ...tournament, rounds: TOURNAMENT_ROUNDS, prize: TOURNAMENT_PRIZE } : null,
+      tournament: tournament
+        ? { ...tournament, rounds: tournament.rounds || TOURNAMENT_ROUNDS, prize: tournament.prize || TOURNAMENT_PRIZE, guests: tournament.guests ? [...tournament.guests] : [] }
+        : null,
+      feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
+      talk: talk.open ? { mode: talk.mode, partyId: talk.partyId, charId: talk.charId, context: talk.context, text: talkMsg, reply: talk.text || '' } : null,
       siege: siegeOp ? { ...siegeOp, name: SIEGE_METHODS[siegeOp.method].name } : null,
       diplomacyOpen,
       enemies: enemyParties.map((ep) => ({
@@ -7265,7 +7836,6 @@ export function createCampaign(opts = {}) {
     offerAlliance: doOfferAlliance,
     declareWar: doDeclareWar,
     courtGift: doCourtGift,
-    courtVisit: doCourtVisit,
     proposeMarriage: doProposeMarriage,
     openCourier,
     closeCourier,
@@ -7299,6 +7869,22 @@ export function createCampaign(opts = {}) {
     cancelSiege: doCancelSiege,
     startTournament: doStartTournament,
     tournamentFight: doTournamentFight,
+    startGrandTournament: doStartGrandTournament,
+    endFeast: doEndFeast,
+    grandGuests,
+    openTalk,
+    closeTalk,
+    talk: doTalk,
+    openMeetParty,
+    // Test helper: set the stock and age of one kind of food.
+    setFood: (kind, qty, age = 0) => {
+      if (!FOODS[kind]) return null;
+      army.foodStock[kind] = Math.max(0, Math.floor(qty));
+      army.foodAge[kind] = Math.max(0, Math.floor(age));
+      refreshPanels();
+      save();
+      return { qty: army.foodStock[kind], age: army.foodAge[kind], days: foodDaysLeft(kind), total: foodTotal() };
+    },
     openTown: (id) => {
       const p = byId.get(id);
       if (!p) return false;

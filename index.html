@@ -128,8 +128,8 @@
       <div id="camp-toast"></div>
       <div id="camp-legend"></div>
       <div id="camp-hint">
-        <span class="kbd-note">Click the ground or a settlement to ride there. Click your captains to give orders. Scroll or press + / − to zoom; drag to look around. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes. Enemy war parties stay hidden until your riders spot them.</span>
-        <span class="touch-note">Tap the ground or a settlement to ride there. Tap your captains to give orders or Pause to stop time. Pinch or press + / − to zoom; drag to look around. Enemy war parties stay hidden until your riders spot them.</span>
+        <span class="kbd-note">Click the ground or a settlement to ride there. Click a war party to meet it: talk or attack. Click your captains to give orders. Scroll or press + / − to zoom; drag to look around. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes. Enemy war parties stay hidden until your riders spot them.</span>
+        <span class="touch-note">Tap the ground or a settlement to ride there. Tap a war party to meet it: talk or attack. Tap your captains to give orders or Pause to stop time. Pinch or press + / − to zoom; drag to look around. Enemy war parties stay hidden until your riders spot them.</span>
       </div>
     </div>
 
@@ -146,7 +146,7 @@
         <div id="town-actions" class="town-actions"></div>
         <div id="town-status" class="town-status"></div>
         <button id="town-leave-btn" class="btn" type="button">Leave</button>
-        <div class="footnote">Recruit in your own towns and train recruits at training fields. Promote soldiers through the ranks. Grant villages and cities to your lords as fiefs. Pick which troops hold the garrison. Take contracts from the town board. Raid enemy villages and storm their castles and capitals.</div>
+        <div class="footnote">Recruit in your own towns and train recruits at training fields. Promote soldiers through the ranks. Grant villages and cities to your lords as fiefs. Pick which troops hold the garrison. Take contracts from the town board. Raid enemy villages and storm their castles and capitals. At your capital you can plan a grand tournament with guests from every kingdom and a feast afterwards. At a rival capital while at peace, ask to speak with the king, the lady or the captain of the castle.</div>
       </div>
     </div>
 
@@ -166,11 +166,11 @@
       <div class="panel orders-panel diplomacy-panel">
         <div class="eyebrow">Crown &amp; Court · The Grey</div>
         <h1>Diplomacy</h1>
-        <p class="lede" id="diplomacy-info">The courts of Atland, Azarath and Sahra. All four kingdoms start at peace. At war their war parties raid and besiege you. At peace they keep to their own lands, but a ruler who loses favour may try to break the peace by raiding your villages. As allies their war parties fight beside yours. Favour rises with gifts and won battles, and falls with raids. The rival kingdoms also deal with each other: they may go to war, make peace or swear an alliance, and their war parties fight each other on the map. You can court a lady, marry her, and still raise courtship after the wedding; she then lives with you in Grey City.</p>
+        <p class="lede" id="diplomacy-info">The courts of Atland, Azarath and Sahra. All four kingdoms start at peace. At war their war parties raid and besiege you. At peace they keep to their own lands, but a ruler who loses favour may try to break the peace by raiding your villages. As allies their war parties fight beside yours. Favour rises with gifts and won battles, and falls with raids; the Politics skill makes favour grow faster in peace. The rival kingdoms also deal with each other: they may go to war, make peace or swear an alliance, and their war parties fight each other on the map. You can court a lady in person at her father’s capital, marry her, and still raise courtship after the wedding; she then lives with you in Grey City.</p>
         <div id="diplomacy-actions" class="town-actions"></div>
         <div id="diplomacy-status" class="town-status"></div>
         <button id="diplomacy-close-btn" class="btn" type="button">Close</button>
-        <div class="footnote">You can send one gift a day to each kingdom. Peace and alliances cost a tribute in gold and need enough favour. A rival ruler may try to break the peace by raiding a village when favour is low. Your wife lives in Grey City after marriage. Allying with one rival kingdom angers the others. Watch the rival kingdoms: when two of them go to war their war parties leave home and fight each other.</div>
+        <div class="footnote">You can send one gift a day to each kingdom. Peace and alliances cost a tribute in gold and need enough favour. A rival ruler may try to break the peace by raiding a village when favour is low. Courtship is won in person: ride to the lady’s capital while at peace and speak with her at court; your wife then lives in Grey City. Allying with one rival kingdom angers the others. Watch the rival kingdoms: when two of them go to war their war parties leave home and fight each other.</div>
       </div>
     </div>
 
@@ -183,6 +183,18 @@
         <div id="courier-status" class="town-status"></div>
         <button id="courier-close-btn" class="btn" type="button">Close</button>
         <div class="footnote">A rival king writes to ask for peace talks or an alliance when he is ready. After you visit a lady, she may write to you. Postage is 2 gold a letter, and you can send one letter a day to each person.</div>
+      </div>
+    </div>
+
+    <div id="talk-panel" class="overlay hidden">
+      <div class="panel talk-panel">
+        <div class="eyebrow" id="talk-eyebrow">Conversation</div>
+        <h1 id="talk-name">Name</h1>
+        <p class="lede" id="talk-text"></p>
+        <div id="talk-actions" class="town-actions"></div>
+        <div id="talk-status" class="town-status"></div>
+        <button id="talk-close-btn" class="btn" type="button">Leave</button>
+        <div class="footnote">Words matter. Greet, compliment or tell of your court to raise a lady’s courtship; greet kings, lords and captains to raise favour with their homeland. Each good word works once a day (once per guest at a feast).</div>
       </div>
     </div>
 
@@ -215,7 +227,7 @@
         </div>
         <div class="party-report" id="party-report"></div>
         <button id="party-close-btn" class="btn" type="button">Close</button>
-        <div class="footnote">Food is eaten every day. Equip gear here: your weapon and armor change how you fight. Sell goods and prisoners in your towns. Your contracts and royal quests are listed here.</div>
+        <div class="footnote">Food is eaten every day: the food that spoils soonest is eaten first. Each kind of food keeps for a set number of days before it goes stale, so cheap bread spoils fast and grain keeps for weeks. Equip gear here: your weapon and armor change how you fight. Sell goods and prisoners in your towns. Your contracts and royal quests are listed here.</div>
       </div>
     </div>
 

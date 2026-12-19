@@ -1194,6 +1194,7 @@ body.campaign-mode #game { cursor: pointer; }
 }
 
 .town-panel { width: min(430px, 100%); }
+.talk-panel { width: min(400px, 100%); }
 .town-panel h1 {
   font-size: clamp(32px, calc(var(--lw) * 0.05), 46px);
   letter-spacing: 4px;
