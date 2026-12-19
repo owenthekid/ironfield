@@ -2245,7 +2245,7 @@ export function createCampaign(opts = {}) {
     encounterCooldown = 0;
     clearMapPointers();
     // A new campaign opens in peace. Tell the player how to start a war.
-    lastReport = 'All four kingdoms are at peace. Open Diplomacy when you are ready to declare war.';
+    lastReport = 'All four kingdoms are at peace. Open Diplomacy when you are ready to declare war, or attack a war party on the road.';
     pendingReport = lastReport;
     townMsg = '';
     $panel.classList.add('hidden');
@@ -5191,10 +5191,13 @@ export function createCampaign(opts = {}) {
         : dipStatus(ep.faction) === 'alliance' ? `${F.short} is an ally of the Grey.` : `You are at peace with ${F.short}.`;
       $eb.textContent = `${ep.role === 'lord' ? 'Lord' : 'Captain'} of ${F.name} · ${enemyTotal(ep)} men`;
       $nm.textContent = ep.name;
-      $tx.textContent = `${ep.name} reins in and looks you over. ${stance} You can talk, or draw steel if you are at war.`;
+      const steel = atWar ? 'You can talk, or draw steel.'
+        : dipStatus(ep.faction) === 'alliance' ? 'You can talk. Draw steel to break the alliance and start a war.'
+          : 'You can talk, or draw steel to break the peace and start a war.';
+      $tx.textContent = `${ep.name} reins in and looks you over. ${stance} ${steel}`;
       $ac.innerHTML = '<div class="town-row">' +
         `<button class="act-btn" type="button" data-talk="open">Talk with ${ep.captain || ep.name}</button>` +
-        `<button class="act-btn war" type="button" data-talk="attack"${atWar ? '' : ' disabled'}>Attack <em>${atWar ? 'Battle' : 'at peace'}</em></button>` +
+        `<button class="act-btn war" type="button" data-talk="attack">Attack <em>Battle</em></button>` +
         '</div>';
       $st.textContent = talkMsg;
       return;
@@ -5250,8 +5253,22 @@ export function createCampaign(opts = {}) {
     }
     if (action === 'attack') {
       const ep = enemyParties.find((e) => e.id === talk.partyId);
-      if (!ep) return false;
-      if (!atWarWithGrey(ep.faction)) { talkSay(`You are at peace with ${teamNation(ep.faction)}. Declare war in the Diplomacy panel to attack.`); return false; }
+      if (!ep || !ep.alive) return false;
+      if (!atWarWithGrey(ep.faction)) {
+        // Strike a party of a kingdom at peace or allied with the Grey: that kingdom
+        // declares war at once, then the battle starts.
+        const F = FACTIONS[ep.faction] || fallbackFaction;
+        const wasAlliance = dipStatus(ep.faction) === 'alliance';
+        if (!doDeclareWar(ep.faction)) return false;
+        const msg = wasAlliance
+          ? `You broke the alliance with ${F.short} by attacking ${ep.name}! ${F.leader} declares war on the Grey.`
+          : `You attacked ${ep.name} of ${F.short}! ${F.leader} declares war on the Grey.`;
+        diplomacySay(msg);
+        showToast(msg);
+        pendingReport = msg;
+        lastReport = pendingReport;
+        save();
+      }
       talk.open = false;
       const el = $('talk-panel');
       if (el) el.classList.add('hidden');
