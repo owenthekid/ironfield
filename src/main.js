@@ -646,6 +646,34 @@ function spawnReserveUnit(team) {
   return true;
 }
 
+// Build a queue of kingdom/rank looks for one team in a battle. A campaign setup supplies
+// exact lists; arena fights and spare soldiers get a mixed fallback list.
+function weightedLookRank(weights) {
+  let r = Math.random();
+  for (let i = 0; i < weights.length; i += 1) {
+    if (r < weights[i]) return i;
+    r -= weights[i];
+  }
+  return 0;
+}
+function makeLookQueue(looks, counts, faction, elite) {
+  const q = {};
+  const weights = elite ? [0.2, 0.3, 0.3, 0.2] : [0.5, 0.3, 0.15, 0.05];
+  for (const k of ['foot', 'archer', 'rider']) {
+    const src = looks && Array.isArray(looks[k]) ? looks[k] : null;
+    const arr = src ? src.map((l) => ({ ...l })) : [];
+    while (arr.length < Math.max(0, counts[k] || 0)) {
+      arr.push({ rank: weightedLookRank(weights), faction, variant: (Math.random() * 4) | 0 });
+    }
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    q[k] = arr;
+  }
+  return q;
+}
+
 // Campaign battles use the real party and foe counts, plus the faction traits.
 function buildUnits() {
   units = [];
@@ -663,6 +691,12 @@ function buildUnits() {
   // Vanguard (player side) holds the south line; the Cinder Host holds the north line.
   const blueCounts = setup ? { ...setup.allies } : { foot: 13, archer: 8, rider: 8 };
   const redCounts = setup ? { ...setup.enemies } : { foot: 13, archer: 8, rider: 9 };
+  // Who fights and how high their rank is. Each spawn takes one look from its team's queue.
+  const foeLookFaction = (setup && setup.foeFaction) || ARENA_FOE;
+  const lookQueue = {
+    blue: makeLookQueue(setup && setup.allyLooks, blueCounts, (setup && setup.allyFaction) || PLAYER_FACTION, false),
+    red: makeLookQueue(setup && setup.enemyLooks, redCounts, foeLookFaction, true),
+  };
   // Castle archers leave the line and take their place on the walls. They stand on the field
   // from the start, so they count toward the first wave.
   const wall = setup && setup.wallArchers ? setup.wallArchers : { blue: 0, red: 0 };
@@ -705,6 +739,16 @@ function buildUnits() {
     let stats;
     const isPlayer = sp.kind === 'player';
     const isCaptain = !!sp.captain;
+    // The kingdom and rank look for this soldier.
+    let look;
+    if (isPlayer) {
+      look = { rank: 3, faction: PLAYER_FACTION, variant: 0 };
+    } else if (isCaptain) {
+      look = { rank: 3, faction: foeLookFaction, variant: (Math.random() * 4) | 0 };
+    } else {
+      const q = lookQueue[sp.team] && lookQueue[sp.team][sp.kind];
+      look = q && q.length ? q.pop() : { rank: 0, faction: sp.team === 'blue' ? PLAYER_FACTION : foeLookFaction, variant: 0 };
+    }
     if (isPlayer) {
       // In a campaign fight, equipped weapon and armor change the player's damage, health,
       // reach, swing speed, knockback and horse speed.
@@ -712,7 +756,7 @@ function buildUnits() {
       const swing = loadout.swingMul || 1;
       playerWeaponLook = loadout.look || 'sword';
       playerBow = !!loadout.bow;
-      model = makeMounted('blue', { isPlayer: true, palette: HORSE_PALETTES[0], weapon: playerWeaponLook });
+      model = makeMounted('blue', { isPlayer: true, palette: HORSE_PALETTES[0], weapon: playerWeaponLook, faction: 'grey', rank: 3, variant: 0 });
       stats = {
         ...STATS.player,
         damage: STATS.player.damage * loadout.damageMul,
@@ -733,16 +777,16 @@ function buildUnits() {
       }
       playerKnock = loadout.knockMul || 1;
     } else if (isCaptain) {
-      model = makeMounted('red', { captain: true, palette: HORSE_PALETTES[1] });
+      model = makeMounted('red', { captain: true, faction: look.faction, rank: 3, variant: look.variant });
       stats = { ...STATS.enemyCaptain, hp: (setup && setup.captainHp) || STATS.enemyCaptain.hp };
     } else if (sp.kind === 'rider') {
-      model = makeMounted(sp.team, { palette: HORSE_PALETTES[1 + ((Math.random() * 4) | 0)] });
+      model = makeMounted(sp.team, { faction: look.faction, rank: look.rank, variant: look.variant });
       stats = sp.team === 'blue' ? STATS.allyRider : STATS.enemyRider;
     } else if (sp.kind === 'archer') {
-      model = makeFoot(sp.team, { archer: true });
+      model = makeFoot(sp.team, { archer: true, faction: look.faction, rank: look.rank, variant: look.variant });
       stats = sp.team === 'blue' ? STATS.allyArcher : STATS.enemyArcher;
     } else {
-      model = makeFoot(sp.team);
+      model = makeFoot(sp.team, { faction: look.faction, rank: look.rank, variant: look.variant });
       stats = sp.team === 'blue' ? STATS.allyFoot : STATS.enemyFoot;
     }
     // Skills and faction traits: copy the shared stats object before changing it.
@@ -766,6 +810,9 @@ function buildUnits() {
       }
     }
     const unit = new Unit({ team: sp.team, kind: sp.kind, isPlayer, isCaptain, onWall: !!sp.onWall, stats, x: sp.x, y: sp.y || 0, z: sp.z, yaw: sp.yaw, weaponLook: isPlayer ? playerWeaponLook : null, isBow: isPlayer && playerBow }, model);
+    unit.look = look;
+    unit.troopRank = look.rank;
+    unit.troopFaction = look.faction;
     if (isCaptain) redCaptain = unit;
     if (sp.team === 'blue' && !isPlayer && sp.slot && !sp.onWall) unit.slot = sp.slot;
     scene.add(model.root);
@@ -907,7 +954,11 @@ function dismountUnit(u, opts = {}) {
     disposeModel(oldModel);
   }
 
-  const fresh = makeFoot(u.team, { isPlayer: wasPlayer, captain: u.isCaptain, weapon: wasPlayer ? (u.weaponLook || 'sword') : undefined });
+  const lk = u.look || {};
+  const fresh = makeFoot(u.team, {
+    isPlayer: wasPlayer, captain: u.isCaptain, weapon: wasPlayer ? (u.weaponLook || 'sword') : undefined,
+    faction: lk.faction, rank: lk.rank != null ? lk.rank : 0, variant: lk.variant || 0,
+  });
   fresh.root.position.set(px, py, pz);
   fresh.root.rotation.y = yaw;
   scene.add(fresh.root);

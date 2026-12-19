@@ -196,15 +196,15 @@ export const ENEMY_PARTIES = [
   { id: 'poseidus', name: 'Poseidus Krakus', faction: 'atland', role: 'lord', captain: 'Poseidus Krakus', captainHp: 170, speed: 3.5, ox: 10.4, oz: 2.1, troops: { foot: 14, archer: 16, rider: 8 } },
   { id: 'nikos', name: 'Captain Nikos', faction: 'atland', role: 'captain', captain: 'Captain Nikos', captainHp: 140, speed: 3.8, ox: 17.3, oz: 12.0, troops: { foot: 10, archer: 14, rider: 4 } },
   { id: 'thaleia', name: 'Captain Thaleia', faction: 'atland', role: 'captain', captain: 'Captain Thaleia', captainHp: 140, speed: 3.9, ox: 2.3, oz: 15.8, troops: { foot: 8, archer: 12, rider: 6 } },
-  { id: 'atland-raiders', name: 'Atland Raiders', faction: 'atland', role: 'raider', captain: 'Captain Brannoc', captainHp: 110, speed: 4.4, ox: 16.5, oz: -5.3, troops: { foot: 8, archer: 8, rider: 2 } },
+  { id: 'atland-raiders', name: 'Atland Raiders', faction: 'atland', role: 'raider', captain: 'Captain Brannoc', charId: 'brannoc', captainHp: 110, speed: 4.4, ox: 16.5, oz: -5.3, troops: { foot: 8, archer: 8, rider: 2 } },
   { id: 'trigosi', name: 'Trigosi Satini', faction: 'azarath', role: 'lord', captain: 'Trigosi Satini', captainHp: 170, speed: 3.2, ox: 10.4, oz: 2.1, troops: { foot: 22, archer: 6, rider: 10 } },
   { id: 'vasko', name: 'Captain Vasko', faction: 'azarath', role: 'captain', captain: 'Captain Vasko', captainHp: 140, speed: 3.6, ox: 17.3, oz: 12.0, troops: { foot: 18, archer: 4, rider: 6 } },
   { id: 'drago', name: 'Captain Drago', faction: 'azarath', role: 'captain', captain: 'Captain Drago', captainHp: 140, speed: 3.7, ox: 2.3, oz: 15.8, troops: { foot: 16, archer: 4, rider: 6 } },
-  { id: 'azarath-raiders', name: 'Azarath Raiders', faction: 'azarath', role: 'raider', captain: 'Captain Ulric', captainHp: 110, speed: 4.1, ox: 16.5, oz: -5.3, troops: { foot: 10, archer: 3, rider: 3 } },
+  { id: 'azarath-raiders', name: 'Azarath Raiders', faction: 'azarath', role: 'raider', captain: 'Captain Ulric', charId: 'ulric', captainHp: 110, speed: 4.1, ox: 16.5, oz: -5.3, troops: { foot: 10, archer: 3, rider: 3 } },
   { id: 'tariq', name: 'Sultan Tariq Nadir', faction: 'sahra', role: 'lord', captain: 'Sultan Tariq Nadir', captainHp: 170, speed: 3.6, ox: 10.4, oz: 2.1, troops: { foot: 14, archer: 8, rider: 18 } },
   { id: 'rashid', name: 'Captain Rashid', faction: 'sahra', role: 'captain', captain: 'Captain Rashid', captainHp: 140, speed: 4.0, ox: 17.3, oz: 12.0, troops: { foot: 10, archer: 6, rider: 14 } },
   { id: 'jamil', name: 'Captain Jamil', faction: 'sahra', role: 'captain', captain: 'Captain Jamil', captainHp: 140, speed: 4.1, ox: 2.3, oz: 15.8, troops: { foot: 12, archer: 6, rider: 10 } },
-  { id: 'sahra-raiders', name: 'Sahra Raiders', faction: 'sahra', role: 'raider', captain: 'Captain Hakim', captainHp: 110, speed: 4.6, ox: 16.5, oz: -5.3, troops: { foot: 6, archer: 4, rider: 8 } },
+  { id: 'sahra-raiders', name: 'Sahra Raiders', faction: 'sahra', role: 'raider', captain: 'Captain Hakim', charId: 'hakim', captainHp: 110, speed: 4.6, ox: 16.5, oz: -5.3, troops: { foot: 6, archer: 4, rider: 8 } },
 ];
 
 // Your own lords. King Owen Grayson's war parties ride out of Grey City to hunt the

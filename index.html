@@ -188,9 +188,16 @@
 
     <div id="talk-panel" class="overlay hidden">
       <div class="panel talk-panel">
-        <div class="eyebrow" id="talk-eyebrow">Conversation</div>
-        <h1 id="talk-name">Name</h1>
-        <p class="lede" id="talk-text"></p>
+        <div class="talk-body">
+          <div class="talk-model-wrap hidden" id="talk-model-wrap">
+            <canvas id="talk-model" aria-label="Model of the person you are speaking with"></canvas>
+          </div>
+          <div class="talk-copy">
+            <div class="eyebrow" id="talk-eyebrow">Conversation</div>
+            <h1 id="talk-name">Name</h1>
+            <p class="lede" id="talk-text"></p>
+          </div>
+        </div>
         <div id="talk-actions" class="town-actions"></div>
         <div id="talk-status" class="town-status"></div>
         <button id="talk-close-btn" class="btn" type="button">Leave</button>

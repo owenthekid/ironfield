@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeMounted } from './models.js';
+import { CharacterPreview, attachRiderFigure } from './charModels.js';
 import {
   FACTIONS, SETTLEMENTS, ROADS, PARTY, PLAYER_FACTION, TROOPS, ITEMS, START,
   FACTION_TRAITS, ENEMY_PARTIES, PLAYER_LORDS, VILLAGE_MILITIA, CAPITAL_GARRISON, CAPITAL_CAPTAIN, WALL_ARCHER_MAX,
@@ -809,8 +810,9 @@ export function createCampaign(opts = {}) {
   }
 
   // ---------- Party token
-  const partyModel = makeMounted('red', { isPlayer: true });
+  const partyModel = makeMounted('red', { isPlayer: true, noRider: true, faction: PLAYER_FACTION, rank: 3 });
   partyModel.root.scale.setScalar(3.2);
+  attachRiderFigure(partyModel, 'owen', { height: 1.24, y: 0.06 });
   scene.add(partyModel.root);
   const partyColor = new THREE.Color(fallbackFaction.color);
   const partyRing = new THREE.Mesh(
@@ -914,7 +916,9 @@ export function createCampaign(opts = {}) {
     const home = places.find((p) => p.capital && p.faction === def.faction) || places[0];
     const isLord = def.role === 'lord';
     const leadsWarParty = isLord || def.role === 'captain';
-    const model = makeMounted('red', leadsWarParty ? { captain: true } : {});
+    // Each named leader rides his or her own model, shown once the party is on screen.
+    const cid = def.charId || partyCharId(def);
+    const model = makeMounted('red', { noRider: true, faction: def.faction, rank: isLord ? 3 : 2 });
     model.root.scale.setScalar((leadsWarParty ? 1.9 : 1.6) * MODEL_SCALE);
     scene.add(model.root);
     const ring = new THREE.Mesh(
@@ -938,6 +942,9 @@ export function createCampaign(opts = {}) {
       defTroops: { ...def.troops },
       troops: { ...def.troops },
       factionDef: f,
+      charId: cid,
+      figureLoaded: false,
+      figureLoading: false,
       x: spot.x,
       z: spot.z,
       yaw: 0,
@@ -971,6 +978,16 @@ export function createCampaign(opts = {}) {
   const enemyParties = ENEMY_PARTIES.map((def) => makeWarband(def, false));
   const allyParties = PLAYER_LORDS.map((def) => makeWarband(def, true));
   const warbands = () => enemyParties.concat(allyParties);
+  // Put a warband leader's model on the saddle the first time the party is shown.
+  function ensureWarbandFigure(wb) {
+    if (!wb || wb.figureLoaded || wb.figureLoading || !wb.charId) return;
+    wb.figureLoading = true;
+    attachRiderFigure(wb.model, wb.charId, { height: 1.26, y: 0.08 }).then((fig) => {
+      wb.figureLoading = false;
+      if (fig) wb.figureLoaded = true;
+    });
+  }
+  for (const ap of allyParties) ensureWarbandFigure(ap);
 
   // ---------- State
   let active = false;
@@ -1626,6 +1643,7 @@ export function createCampaign(opts = {}) {
       ep.labelEl.style.display = 'none';
       return;
     }
+    ensureWarbandFigure(ep);
     ep.model.root.position.set(ep.x, 0, ep.z);
     ep.model.root.rotation.y = ep.yaw;
     ep.ring.position.set(ep.x, 0.08, ep.z);
@@ -2234,6 +2252,7 @@ export function createCampaign(opts = {}) {
     $partyPanel.classList.add('hidden');
     const talkElR = $('talk-panel');
     if (talkElR) talkElR.classList.add('hidden');
+    showTalkModel(null);
     $winPanel.classList.add('hidden');
     $defeatPanel.classList.add('hidden');
     $labels.style.display = '';
@@ -3232,6 +3251,61 @@ export function createCampaign(opts = {}) {
     for (const ep of enemyParties) ep.readyDay = Math.max(ep.readyDay, day + days);
     updateHud();
   }
+  // ---- Troop looks for battle: each soldier gets a kingdom and a rank (0..3) ----
+  function shuffleInPlace(arr) {
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+  function weightedRank(weights) {
+    let r = Math.random();
+    for (let i = 0; i < weights.length; i += 1) {
+      if (r < weights[i]) return i;
+      r -= weights[i];
+    }
+    return 0;
+  }
+  // Your own soldiers keep their real ranks; allied lords and garrisons fill the rest.
+  function buildAllyLooks(counts) {
+    const looks = {};
+    for (const k of ['foot', 'archer', 'rider']) {
+      const arr = [];
+      const tr = army.troopRanks[k] || [0, 0, 0, 0];
+      for (let r = 0; r < 4; r += 1) {
+        for (let i = 0; i < Math.max(0, Math.floor(tr[r] || 0)); i += 1) {
+          arr.push({ rank: r, faction: PLAYER_FACTION, variant: (Math.random() * 4) | 0 });
+        }
+      }
+      while (arr.length < counts[k]) arr.push({ rank: 0, faction: PLAYER_FACTION, variant: (Math.random() * 4) | 0 });
+      looks[k] = shuffleInPlace(arr.slice(0, counts[k]));
+    }
+    return looks;
+  }
+  function buildEnemyLooks(counts, weights, faction) {
+    const looks = {};
+    for (const k of ['foot', 'archer', 'rider']) {
+      const arr = [];
+      for (let i = 0; i < counts[k]; i += 1) {
+        arr.push({ rank: weightedRank(weights), faction, variant: (Math.random() * 4) | 0 });
+      }
+      looks[k] = shuffleInPlace(arr);
+    }
+    return looks;
+  }
+  // How many veterans and elites a foe fields. Lords and castle garrisons have more.
+  function enemyRankWeights(fight) {
+    if (fight.type === 'raid') return [0.68, 0.22, 0.08, 0.02];
+    if (fight.type === 'siege') return fight.side === 'defend' ? [0.55, 0.28, 0.12, 0.05] : [0.3, 0.3, 0.24, 0.16];
+    const ep = fight.partyId ? enemyParties.find((e) => e.id === fight.partyId) : null;
+    if (ep) {
+      if (ep.role === 'lord') return [0.32, 0.3, 0.23, 0.15];
+      if (ep.role === 'captain') return [0.44, 0.3, 0.18, 0.08];
+      return [0.65, 0.24, 0.09, 0.02];
+    }
+    return [0.5, 0.28, 0.15, 0.07];
+  }
   function getBattleSetup(fight) {
     const foeFaction = fight.foeFaction || 'atland';
     const party = { foot: army.troops.foot, archer: army.troops.archer, rider: army.troops.rider };
@@ -3314,9 +3388,34 @@ export function createCampaign(opts = {}) {
         || 'Captain';
       captainHp = (ep && ep.captainHp) || 170;
     }
+    // Battle looks: player troops keep their ranks. Tournament rivals are fighters from
+    // every kingdom; other foes get a rank mix that suits who they are.
+    let allyLooks;
+    let enemyLooks;
+    if (fight.type === 'tournament') {
+      const guestFactions = ['atland', 'azarath', 'sahra', 'grey'];
+      const guestRanks = [3, 3, 2, 2, 1, 1];
+      const tr = Math.max(1, Math.floor(fight.round || 1));
+      allyLooks = {};
+      enemyLooks = {};
+      for (const k of ['foot', 'archer', 'rider']) {
+        allyLooks[k] = Array.from({ length: allies[k] }, () => ({ rank: 3, faction: PLAYER_FACTION, variant: (Math.random() * 4) | 0 }));
+        enemyLooks[k] = Array.from({ length: enemies[k] }, (_, i) => ({
+          rank: guestRanks[i % guestRanks.length],
+          faction: guestFactions[(i + tr - 1) % guestFactions.length],
+          variant: (Math.random() * 4) | 0,
+        }));
+      }
+    } else {
+      allyLooks = buildAllyLooks(allies);
+      enemyLooks = buildEnemyLooks(enemies, enemyRankWeights(fight), foeFaction);
+    }
     return {
       allies,
       enemies,
+      allyFaction: PLAYER_FACTION,
+      allyLooks,
+      enemyLooks,
       wallArchers,
       captain,
       captainHp,
@@ -4937,6 +5036,20 @@ export function createCampaign(opts = {}) {
   // king, with a guest at the feast, or with the leader of a war party you meet on the
   // map. Words can raise courtship or favour once a day; gifts and proposals work here too.
   let talkMsg = '';
+  let talkPreview = null;
+  // Show or hide the small turning model beside the talk text.
+  function showTalkModel(charId) {
+    const wrap = $('talk-model-wrap');
+    const cv = $('talk-model');
+    if (!wrap || !cv || !charId) {
+      if (wrap) wrap.classList.add('hidden');
+      if (talkPreview) talkPreview.hide();
+      return;
+    }
+    if (!talkPreview) talkPreview = new CharacterPreview(cv);
+    wrap.classList.remove('hidden');
+    talkPreview.show(charId);
+  }
   function talkSay(msg) {
     talkMsg = msg;
     renderTalkPanel();
@@ -4948,6 +5061,7 @@ export function createCampaign(opts = {}) {
   // The character who leads a war party (the warband's id or its captain's name).
   function partyCharId(ep) {
     if (!ep) return null;
+    if (ep.charId) return ep.charId;
     if (LETTER_CHARACTERS[ep.id] && LETTER_CHARACTERS[ep.id].faction !== PLAYER_FACTION) return ep.id;
     if (ep.captain) {
       for (const id of Object.keys(LETTER_CHARACTERS)) {
@@ -5036,6 +5150,7 @@ export function createCampaign(opts = {}) {
     sfxc('click');
     const el = $('talk-panel');
     if (el) el.classList.add('hidden');
+    showTalkModel(null);
     updateHud();
     return true;
   }
@@ -5059,7 +5174,7 @@ export function createCampaign(opts = {}) {
   function renderTalkPanel() {
     const el = $('talk-panel');
     if (!el) return;
-    if (!talk.open) { el.classList.add('hidden'); return; }
+    if (!talk.open) { el.classList.add('hidden'); showTalkModel(null); return; }
     el.classList.remove('hidden');
     const $eb = $('talk-eyebrow');
     const $nm = $('talk-name');
@@ -5068,7 +5183,8 @@ export function createCampaign(opts = {}) {
     const $st = $('talk-status');
     if (talk.mode === 'meet') {
       const ep = enemyParties.find((e) => e.id === talk.partyId);
-      if (!ep || !ep.alive) { talk.open = false; el.classList.add('hidden'); return; }
+      if (!ep || !ep.alive) { talk.open = false; el.classList.add('hidden'); showTalkModel(null); return; }
+      showTalkModel(ep.charId || partyCharId(ep));
       const F = ep.factionDef || fallbackFaction;
       const atWar = atWarWithGrey(ep.faction);
       const stance = atWar ? `You are at war with ${F.short}.`
@@ -5084,7 +5200,8 @@ export function createCampaign(opts = {}) {
       return;
     }
     const C = letterChar(talk.charId);
-    if (!C) { talk.open = false; el.classList.add('hidden'); return; }
+    if (!C) { talk.open = false; el.classList.add('hidden'); showTalkModel(null); return; }
+    showTalkModel(talk.charId);
     $eb.textContent = talk.context === 'feast' ? `At the feast · ${C.title}` : talk.context === 'map' ? `On the road · ${C.title}` : `At court · ${C.title}`;
     $nm.textContent = C.name;
     $tx.textContent = talk.text || talkIntroText(talk.charId);
@@ -5138,6 +5255,7 @@ export function createCampaign(opts = {}) {
       talk.open = false;
       const el = $('talk-panel');
       if (el) el.classList.add('hidden');
+      showTalkModel(null);
       updateHud();
       return chaseParty(ep);
     }
@@ -7481,6 +7599,7 @@ export function createCampaign(opts = {}) {
     $courierPanel.classList.add('hidden');
     const talkElIn = $('talk-panel');
     if (talkElIn) talkElIn.classList.add('hidden');
+    showTalkModel(null);
     talk.open = false;
     talkMsg = '';
     openPanelFor = null;
@@ -7534,6 +7653,7 @@ export function createCampaign(opts = {}) {
     $courierPanel.classList.add('hidden');
     const talkElOut = $('talk-panel');
     if (talkElOut) talkElOut.classList.add('hidden');
+    showTalkModel(null);
     talk.open = false;
     talkMsg = '';
     $winPanel.classList.add('hidden');
@@ -7714,6 +7834,7 @@ export function createCampaign(opts = {}) {
         : null,
       feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
       talk: talk.open ? { mode: talk.mode, partyId: talk.partyId, charId: talk.charId, context: talk.context, text: talkMsg, reply: talk.text || '' } : null,
+      talkModel: (talkPreview && talkPreview.id) || null,
       siege: siegeOp ? { ...siegeOp, name: SIEGE_METHODS[siegeOp.method].name } : null,
       diplomacyOpen,
       enemies: enemyParties.map((ep) => ({
