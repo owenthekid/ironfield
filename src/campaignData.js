@@ -293,26 +293,33 @@ export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match you
 export const DIP_FACTIONS = ['atland', 'azarath', 'sahra'];
 // Relations between the rival kingdoms themselves. Each pair is at war, at peace or
 // allied. A pair at war fights: their war parties hunt each other, skirmish on the map and
-// raid each other's villages. Favour between a pair runs from -100 to 100.
+// raid each other's villages. Favour between a pair runs from -100 to 100. The kingdoms
+// start on good terms and spend the first days trading and making alliances. Old claims
+// build up as the days pass, so wars tend to come later. Only one rival war is fought at a
+// time: a king already at war will not open a second war.
 export const RIVAL_DIPLOMACY_RULES = {
-  startRelations: { 'atland|azarath': -28, 'atland|sahra': -16, 'azarath|sahra': -22 },
+  startRelations: { 'atland|azarath': -7, 'atland|sahra': 11, 'azarath|sahra': 6 },
   minRelation: -100,
   maxRelation: 100,
-  incidentChance: 0.30, // chance each day of peace that a border incident lowers the pair's favour
+  incidentChance: 0.06, // chance each day of peace on day 1 that a border incident lowers the pair's favour
+  tensionPerDay: 0.014, // incident chance added for each day of the campaign as old claims build up
+  incidentChanceMax: 0.34, // incidents stop growing at this chance
   incidentLoss: 3, // favour lost between a pair in a border incident
-  tradeChance: 0.25, // chance each day of peace that trade raises the pair's favour
-  tradeGain: 1, // favour gained between a pair from trade
-  warNeed: -28, // a pair whose favour falls to this may go to war
-  warMinDays: 3, // days of peace before a king may declare war on a rival
-  warChance: 0.30, // chance each day that a pair at low favour goes to war
+  tradeChance: 0.32, // chance each day of peace that trade raises the pair's favour
+  tradeGain: 2, // favour gained between a pair from trade
+  warNeed: -14, // a pair whose favour falls to this may go to war
+  warMinDays: 3, // days of peace before a king may declare war on a rival; making peace starts a new wait
+  warChance: 0.22, // chance each day that a pair at low favour goes to war
+  oneWarAtATime: true, // a king already at war with a rival does not open a second war
   warDrift: 2, // favour gained each day of war as both sides tire of it
   peaceWarDays: 4, // days of war before kings will hear of peace
   peaceChance: 0.16, // base chance each day after that of making peace
   peaceChanceStep: 0.05, // extra peace chance for each day of war beyond peaceWarDays
-  allianceNeed: 60, // favour needed before two rivals swear an alliance
-  allianceChance: 0.12, // chance each day that a pair at high favour swears an alliance
-  allyBreakFavour: 20, // an alliance ends if favour falls below this
-  allyBreakChance: 0.15, // chance each day that a cold alliance is dissolved
+  allianceNeed: 15, // favour needed before two rivals swear an alliance
+  allianceMinDays: 3, // days of peace before two rivals may swear an alliance
+  allianceChance: 0.18, // chance each day that a pair at high favour swears an alliance
+  allyBreakFavour: 2, // an alliance ends if favour falls below this
+  allyBreakChance: 0.12, // chance each day that a cold alliance is dissolved
   raidLoss: 6, // favour lost between a pair when one raids the other's village
   skirmishLoss: 2, // favour lost between a pair after a skirmish
 };

@@ -4414,6 +4414,10 @@ export function createCampaign(opts = {}) {
   function rivalWarFoes(faction) {
     return DIP_FACTIONS.filter((f) => f !== faction && factionsAtWar(faction, f));
   }
+  // True while this rival kingdom is at war with another rival kingdom.
+  function rivalInAnyWar(faction) {
+    return DIP_FACTIONS.some((f) => f !== faction && (rivalPair(faction, f) || {}).status === 'war');
+  }
   // Two kingdoms are at war:
   // - the Grey against a rival at war with the Grey;
   // - a rival allied with the Grey against a kingdom at war with the Grey;
@@ -4498,6 +4502,14 @@ export function createCampaign(opts = {}) {
     pair.status = 'peace';
     pair.sinceDay = day;
     pair.relation = Math.max(pair.relation, RD.warNeed + 14);
+    // Both kings need a few days of peace to gather their hosts before a new war.
+    for (const f of [a, b]) {
+      for (const o of DIP_FACTIONS) {
+        if (o === f) continue;
+        const other = rivalPair(f, o);
+        if (other && other.status === 'peace') other.sinceDay = day;
+      }
+    }
     calmFactionParties(a);
     calmFactionParties(b);
     const msg = `${FA.short} and ${FB.short} have made peace. Their war parties stop fighting each other.`;
@@ -4523,17 +4535,20 @@ export function createCampaign(opts = {}) {
         if (!pair) continue;
         const FA = FACTIONS[a];
         const FB = FACTIONS[b];
+        // Old claims build up over the campaign, so border incidents grow more likely.
+        const incident = Math.min(RD.incidentChanceMax, RD.incidentChance + RD.tensionPerDay * (day - 1));
         if (pair.status === 'peace') {
-          if (Math.random() < RD.incidentChance) pair.relation -= RD.incidentLoss;
+          if (Math.random() < incident) pair.relation -= RD.incidentLoss;
           else if (Math.random() < RD.tradeChance) pair.relation += RD.tradeGain;
           pair.relation = clamp(pair.relation, RD.minRelation, RD.maxRelation);
-          if (pair.relation >= RD.allianceNeed && day >= pair.sinceDay + 2 && Math.random() < RD.allianceChance) {
+          const busy = RD.oneWarAtATime && (rivalInAnyWar(a) || rivalInAnyWar(b));
+          if (pair.relation >= RD.allianceNeed && day >= pair.sinceDay + RD.allianceMinDays && Math.random() < RD.allianceChance) {
             pair.status = 'alliance';
             pair.sinceDay = day;
             const msg = `${FA.short} and ${FB.short} swear an alliance! Their war parties will not fight each other.`;
             msgs.push(msg);
             showToast(msg);
-          } else if (pair.relation <= RD.warNeed && day >= pair.sinceDay + RD.warMinDays && Math.random() < RD.warChance) {
+          } else if (!busy && pair.relation <= RD.warNeed && day >= pair.sinceDay + RD.warMinDays && Math.random() < RD.warChance) {
             rivalDeclareWar(a, b, msgs);
           }
         } else if (pair.status === 'war') {
@@ -4544,7 +4559,7 @@ export function createCampaign(opts = {}) {
             if (Math.random() < chance) rivalMakePeace(a, b, msgs);
           }
         } else if (pair.status === 'alliance') {
-          pair.relation = clamp(pair.relation + (Math.random() < RD.tradeChance ? RD.tradeGain : 0) - (Math.random() < RD.incidentChance ? RD.incidentLoss : 0), RD.minRelation, RD.maxRelation);
+          pair.relation = clamp(pair.relation + (Math.random() < RD.tradeChance ? RD.tradeGain : 0) - (Math.random() < incident ? RD.incidentLoss : 0), RD.minRelation, RD.maxRelation);
           if (pair.relation < RD.allyBreakFavour && Math.random() < RD.allyBreakChance) {
             pair.status = 'peace';
             pair.sinceDay = day;
@@ -4803,7 +4818,7 @@ export function createCampaign(opts = {}) {
     }
     // Relations between the rival kingdoms themselves.
     html += '<div class="dip-card"><div class="dip-head"><span class="dip-name">Between the rival kingdoms</span></div>';
-    html += '<div class="dip-rel">The rival kingdoms also deal with each other. Favour between a pair rises with trade and falls with border incidents and raids. A pair at war fights on the map: their war parties hunt each other and raid each other’s villages. A pair at low favour may go to war. Peace comes after a few days of fighting. High favour may bring an alliance.</div>';
+    html += '<div class="dip-rel">The rival kingdoms also deal with each other. They start on good terms and spend the first days trading and making alliances, while old claims slowly build up. Favour between a pair rises with trade and falls with border incidents and raids. A pair at low favour may go to war, but a king already at war will not open a second war. A pair at war fights on the map: their war parties hunt each other and raid each other’s villages. Peace comes after a few days of fighting. High favour may bring an alliance.</div>';
     for (let i = 0; i < DIP_FACTIONS.length; i += 1) {
       for (let j = i + 1; j < DIP_FACTIONS.length; j += 1) {
         const a = DIP_FACTIONS[i];
