@@ -4524,8 +4524,8 @@ export function createCampaign(opts = {}) {
         const FA = FACTIONS[a];
         const FB = FACTIONS[b];
         if (pair.status === 'peace') {
-          if (Math.random() < RD.incidentChance) pair.relation -= 2;
-          else if (Math.random() < RD.tradeChance) pair.relation += 1;
+          if (Math.random() < RD.incidentChance) pair.relation -= RD.incidentLoss;
+          else if (Math.random() < RD.tradeChance) pair.relation += RD.tradeGain;
           pair.relation = clamp(pair.relation, RD.minRelation, RD.maxRelation);
           if (pair.relation >= RD.allianceNeed && day >= pair.sinceDay + 2 && Math.random() < RD.allianceChance) {
             pair.status = 'alliance';
@@ -4544,7 +4544,7 @@ export function createCampaign(opts = {}) {
             if (Math.random() < chance) rivalMakePeace(a, b, msgs);
           }
         } else if (pair.status === 'alliance') {
-          pair.relation = clamp(pair.relation + (Math.random() < RD.tradeChance ? 1 : 0) - (Math.random() < RD.incidentChance ? 2 : 0), RD.minRelation, RD.maxRelation);
+          pair.relation = clamp(pair.relation + (Math.random() < RD.tradeChance ? RD.tradeGain : 0) - (Math.random() < RD.incidentChance ? RD.incidentLoss : 0), RD.minRelation, RD.maxRelation);
           if (pair.relation < RD.allyBreakFavour && Math.random() < RD.allyBreakChance) {
             pair.status = 'peace';
             pair.sinceDay = day;
@@ -8083,6 +8083,15 @@ export function createCampaign(opts = {}) {
     },
     // Test helper: run one day of rival-to-rival diplomacy at once.
     stepRivalDiplomacy: () => updateRivalDiplomacy(),
+    // Test helper: pass whole days at once, with all daily events.
+    advanceDays: (n = 1) => {
+      const count = Math.max(1, Math.min(60, Math.floor(n)));
+      for (let i = 0; i < count; i += 1) {
+        day += 1;
+        onNewDay();
+      }
+      return day;
+    },
     // Test helpers: move the party, move a warband, or set the party's troops.
     warpParty: (x, z) => {
       party.x = clamp(x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);

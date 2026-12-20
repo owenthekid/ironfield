@@ -287,19 +287,22 @@ export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match you
 
 // Diplomacy with the rival kingdoms. Each kingdom is at war, at peace or allied with
 // the Grey. All four kingdoms start at peace with each other. The player can declare war;
-// a rival king can also try to break the peace by raiding a Grey village. Favour runs from
-// -100 to 100: gifts and won battles raise it, raids lower it.
+// a rival king can also try to break the peace by raiding a Grey village, but only when
+// his favour is low. Favour runs from -100 to 100: gifts and won battles raise it, raids
+// lower it, and it rises each day of peace.
 export const DIP_FACTIONS = ['atland', 'azarath', 'sahra'];
 // Relations between the rival kingdoms themselves. Each pair is at war, at peace or
 // allied. A pair at war fights: their war parties hunt each other, skirmish on the map and
 // raid each other's villages. Favour between a pair runs from -100 to 100.
 export const RIVAL_DIPLOMACY_RULES = {
-  startRelations: { 'atland|azarath': -25, 'atland|sahra': 15, 'azarath|sahra': -10 },
+  startRelations: { 'atland|azarath': -28, 'atland|sahra': -16, 'azarath|sahra': -22 },
   minRelation: -100,
   maxRelation: 100,
-  incidentChance: 0.28, // chance each day of peace that an incident lowers the pair's favour by 2
-  tradeChance: 0.25, // chance each day of peace that trade raises the pair's favour by 1
-  warNeed: -32, // a pair whose favour falls to this may go to war
+  incidentChance: 0.30, // chance each day of peace that a border incident lowers the pair's favour
+  incidentLoss: 3, // favour lost between a pair in a border incident
+  tradeChance: 0.25, // chance each day of peace that trade raises the pair's favour
+  tradeGain: 1, // favour gained between a pair from trade
+  warNeed: -28, // a pair whose favour falls to this may go to war
   warMinDays: 3, // days of peace before a king may declare war on a rival
   warChance: 0.30, // chance each day that a pair at low favour goes to war
   warDrift: 2, // favour gained each day of war as both sides tire of it
@@ -332,8 +335,8 @@ export const DIPLOMACY_RULES = {
   imprisonLoss: 8, // favour lost when you lock their leader in your dungeon
   ransomGain: 6, // favour gained when you ransom their leader
   kingRaidMinDays: 3, // days of peace before a rival king may try a raid
-  kingRaidChance: 0.35, // chance each day that a king with low favour sends a raid
-  kingRaidMaxFavour: 20, // a king only tries a raid while favour is at or below this
+  kingRaidChance: 0.20, // chance each day that a king with low favour sends a raid
+  kingRaidMaxFavour: -15, // a king only breaks the peace at this favour or lower; favour starts at -10 and rises in peace
   kingRaidLoss: 25, // favour lost by the Grey when a king breaks the peace
 };
 
