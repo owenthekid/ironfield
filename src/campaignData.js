@@ -575,7 +575,8 @@ export const LORD_LOYALTY_RULES = {
 
 // Public execution. A captured rival leader can be put to death before the crowd in one
 // of your towns instead of being ransomed or locked up. Your own lords are shaken by it,
-// and the leader's kingdom and its allies will not forgive you.
+// and the leader's kingdom and its allies will not forgive you. If a rival king is put
+// to death, a captain under him is crowned in his place and rules that land in his stead.
 export const EXECUTION_RULES = {
   loyaltyLoss: 50, // loyalty lost by each of your lords
   relationLoss: 50, // favour lost with the executed leader's kingdom

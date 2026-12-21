@@ -942,6 +942,10 @@ export function createCampaign(opts = {}) {
     const spot = homeSpot(def, home);
     const wb = {
       ...def,
+      baseName: def.name,
+      baseCaptain: def.captain || def.name,
+      baseRole: def.role,
+      baseCharId: cid,
       ally: isAlly,
       seen: isAlly, // enemy warbands only appear when your riders or lords spot them
       defTroops: { ...def.troops },
@@ -1237,6 +1241,50 @@ export function createCampaign(opts = {}) {
     }
   }
   resetLordLoyalty();
+  // Crowns of the rival kingdoms: { charId, name, title } for the reigning ruler. Each
+  // starts with its founding king. If a king is put to death, a captain under him is
+  // crowned in his place, and the crown follows that lord for letters, courts, feasts and
+  // war parties.
+  const crowns = {};
+  const BASE_LEADERS = Object.fromEntries(Object.keys(FACTIONS).map((f) => [f, FACTIONS[f].leader]));
+  function baseKingId(faction) {
+    for (const id of Object.keys(LETTER_CHARACTERS)) {
+      const C = LETTER_CHARACTERS[id];
+      if (C.role === 'king' && C.faction === faction) return id;
+    }
+    return null;
+  }
+  function resetCrowns() {
+    for (const k of Object.keys(crowns)) delete crowns[k];
+    for (const f of Object.keys(FACTIONS)) FACTIONS[f].leader = BASE_LEADERS[f];
+    for (const f of DIP_FACTIONS) {
+      const id = baseKingId(f);
+      const C = id ? LETTER_CHARACTERS[id] : null;
+      crowns[f] = { charId: id, name: BASE_LEADERS[f], title: C ? C.title : `Ruler of ${FACTIONS[f].short}` };
+    }
+  }
+  resetCrowns();
+  function setCrown(faction, cr) {
+    crowns[faction] = { ...cr };
+    if (FACTIONS[faction]) FACTIONS[faction].leader = cr.name;
+  }
+  function rulerName(faction) {
+    const cr = crowns[faction];
+    return (cr && cr.name) || (FACTIONS[faction] || fallbackFaction).leader;
+  }
+  // The crown a warband leader now wears, if he is the reigning king of his realm.
+  function crownCharForParty(ep) {
+    if (!ep || !DIP_FACTIONS.includes(ep.faction)) return null;
+    const cr = crowns[ep.faction];
+    return cr && cr.charId === ep.charId ? cr : null;
+  }
+  // True for the old king of a realm after another lord has been crowned in his place.
+  function deposedKing(id) {
+    const base = LETTER_CHARACTERS[id];
+    if (!base || base.role !== 'king') return false;
+    const cr = crowns[base.faction];
+    return !!(cr && cr.charId !== id);
+  }
   function resetSkills() {
     skills.level = 1;
     skills.xp = 0;
@@ -1532,7 +1580,8 @@ export function createCampaign(opts = {}) {
     if (kind !== 'feast') return [];
     const out = [];
     const C = COURTS[f] || {};
-    if (C.kingId && LETTER_CHARACTERS[C.kingId]) out.push(C.kingId);
+    const kid = kingIdFor(f);
+    if (kid && LETTER_CHARACTERS[kid]) out.push(kid);
     if (C.ladyId && LETTER_CHARACTERS[C.ladyId] && court[f] && court[f].status !== 'married') out.push(C.ladyId);
     for (const id of Object.keys(LETTER_CHARACTERS)) {
       const G = LETTER_CHARACTERS[id];
@@ -1543,8 +1592,8 @@ export function createCampaign(opts = {}) {
       if (o === f) continue;
       const pair = rivalPair(f, o);
       if (!pair || pair.status !== 'alliance') continue;
-      const K = COURTS[o] || {};
-      if (K.kingId && LETTER_CHARACTERS[K.kingId] && !out.includes(K.kingId)) out.push(K.kingId);
+      const kidO = kingIdFor(o);
+      if (kidO && LETTER_CHARACTERS[kidO] && !out.includes(kidO)) out.push(kidO);
       for (const id of Object.keys(LETTER_CHARACTERS)) {
         const G = LETTER_CHARACTERS[id];
         if (G.faction === o && G.role === 'keep' && !out.includes(id)) out.push(id);
@@ -1932,6 +1981,8 @@ export function createCampaign(opts = {}) {
     return ep.captain || ep.name;
   }
   function ransomFor(id) {
+    const ep = enemyParties.find((e) => e.id === id);
+    if (ep && crownCharForParty(ep)) return LORD_RANSOM.poseidus || 240;
     return LORD_RANSOM[id] || 150;
   }
   // Prisoners locked in the dungeon of one of your towns.
@@ -2285,6 +2336,11 @@ export function createCampaign(opts = {}) {
   }
   function resetEnemyParties() {
     for (const ep of warbands()) {
+      // Undo any crown a lord took in an earlier campaign.
+      if (ep.baseName) ep.name = ep.baseName;
+      if (ep.baseCaptain) ep.captain = ep.baseCaptain;
+      if (ep.baseRole) ep.role = ep.baseRole;
+      if (ep.baseCharId) ep.charId = ep.baseCharId;
       const home = places.find((p) => p.capital && p.faction === ep.faction) || places[0];
       const isLord = ep.role === 'lord';
       const spot = homeSpot(ep, home);
@@ -2510,6 +2566,7 @@ export function createCampaign(opts = {}) {
         talkGreetDays: { ...talkGreetDays },
         siege: siegeOp ? { ...siegeOp } : null,
         smallEvents: { lastDay: lastSmallEventDay, aidCall: aidCall ? { ...aidCall } : null },
+        crowns: Object.fromEntries(DIP_FACTIONS.filter((f) => crowns[f]).map((f) => [f, { ...crowns[f] }])),
         questsDone: [...questsDone],
         lastReport,
         winShown,
@@ -2561,6 +2618,21 @@ export function createCampaign(opts = {}) {
       if (typeof s.giftDay === 'number') d.giftDay = s.giftDay;
       if (typeof s.letterDay === 'number') d.letterDay = s.letterDay;
       if (typeof s.offerDay === 'number') d.offerDay = s.offerDay;
+    }
+    // Crowns of the rival kingdoms. Older saves keep their founding kings.
+    resetCrowns();
+    if (data.crowns && typeof data.crowns === 'object') {
+      for (const f of DIP_FACTIONS) {
+        const sc = data.crowns[f];
+        if (!sc || typeof sc !== 'object') continue;
+        const C = LETTER_CHARACTERS[sc.charId];
+        if (!C || C.faction !== f) continue;
+        setCrown(f, {
+          charId: sc.charId,
+          name: typeof sc.name === 'string' && sc.name ? sc.name : C.name,
+          title: typeof sc.title === 'string' && sc.title ? sc.title : C.title,
+        });
+      }
     }
     // Rival relations. Older saves have none, so the rival kingdoms start at peace.
     resetRivalDiplomacy();
@@ -2843,6 +2915,13 @@ export function createCampaign(opts = {}) {
         ep.aidId = null;
       }
       ep.troops = { ...ep.defTroops, ...(se.troops || {}) };
+      // A lord who was crowned king leads his host as the ruler of his realm.
+      const crown = crownCharForParty(ep);
+      if (crown) {
+        ep.name = crown.name;
+        ep.captain = crown.name;
+        ep.role = 'lord';
+      }
       syncEnemyVisual(ep);
     }
     for (const sa of data.allies || []) {
@@ -2975,6 +3054,7 @@ export function createCampaign(opts = {}) {
     }
     resetDiplomacy();
     resetRivalDiplomacy();
+    resetCrowns();
     removeExtraWarbands();
     resetLordLoyalty();
     resetCompanions();
@@ -4527,7 +4607,7 @@ export function createCampaign(opts = {}) {
           html += `<div class="town-note">A captured captain can be offered a place in the Grey. He then rides as your lord, with his own loyalty to earn. His old kingdom will not forgive it.</div>`;
         }
         if (army.captiveLords.some((id) => enemyParties.some((q) => q.id === id))) {
-          html += `<div class="town-note">You may also execute a captive leader in public instead of ransoming or imprisoning him. He is gone for good, your lords lose ${EXECUTION_RULES.loyaltyLoss} loyalty, and his kingdom and its allies lose much favour with you.</div>`;
+          html += `<div class="town-note">You may also execute a captive leader in public instead of ransoming or imprisoning him. He is gone for good, your lords lose ${EXECUTION_RULES.loyaltyLoss} loyalty, and his kingdom and its allies lose much favour with you. If you execute a king, a captain under him is crowned in his place and rules that land as the new king.</div>`;
         }
       }
       if (canJail && jail.length) {
@@ -4584,7 +4664,8 @@ export function createCampaign(opts = {}) {
           html += `<div class="town-note">The grand tournament is over and the feast is under way in the great hall of ${p.name}. Greet each guest to raise your favour with their homeland; a lady can be courted here too. End the feast when you are ready.</div>`;
           let frow = '<div class="town-row"><span class="town-row-label">Guests</span>';
           for (const gid of feast.guests) {
-            const G = LETTER_CHARACTERS[gid];
+            if (deposedKing(gid)) continue;
+            const G = letterChar(gid);
             if (!G) continue;
             const tag = G.role === 'lady' ? ' <em>courtship</em>' : G.faction !== PLAYER_FACTION ? ` <em>${(FACTIONS[G.faction] || fallbackFaction).short}${feast.greeted[gid] ? ' · greeted' : ''}</em>` : '';
             frow += `<button class="act-btn" type="button" data-act="talk" data-char="${gid}" data-ctx="feast">Speak with ${G.name}${tag}</button>`;
@@ -4674,11 +4755,12 @@ export function createCampaign(opts = {}) {
         const R = RIVAL_EVENT_RULES;
         const left = ev ? ev.endDay - day + 1 : 0;
         if (ev && ev.kind === 'feast') {
-          const names = ev.guests.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+          const names = ev.guests.map((id) => (letterChar(id) || {}).name).filter(Boolean);
           html += `<div class="town-note">${f.leader} holds a feast in the great hall of ${p.name} for ${left} more ${left === 1 ? 'day' : 'days'}. Guests: ${names.join(', ')}. Greet a guest to raise favour with their homeland (once a day each).</div>`;
           let frow = '<div class="town-row"><span class="town-row-label">Feast guests</span>';
           for (const gid of ev.guests) {
-            const G = LETTER_CHARACTERS[gid];
+            if (deposedKing(gid)) continue;
+            const G = letterChar(gid);
             if (!G) continue;
             const done = talkGreetDays[gid] === day;
             const home = (FACTIONS[G.faction] || fallbackFaction).short;
@@ -4693,12 +4775,13 @@ export function createCampaign(opts = {}) {
           let hereCount = 0;
           for (const [id, C] of Object.entries(LETTER_CHARACTERS)) {
             if (C.faction !== p.owner) continue;
-            const isKing = C.role === 'king' && ladyC && id === ladyC.kingId;
+            const isKing = id === kingIdFor(p.owner);
             const isKeep = C.role === 'keep' && C.capitalId === p.id;
             const isLady = C.role === 'lady' && C.court === p.owner && court[C.court] && court[C.court].status !== 'married';
             if (!isKing && !isKeep && !isLady) continue;
             hereCount += 1;
-            crow += `<button class="act-btn" type="button" data-act="talk" data-char="${id}" data-ctx="court">Speak with ${C.name}${isLady ? ' <em>courtship</em>' : ''}</button>`;
+            const CC = isKing ? letterChar(id) : C;
+            crow += `<button class="act-btn" type="button" data-act="talk" data-char="${id}" data-ctx="court">Speak with ${CC.name}${isLady ? ' <em>courtship</em>' : ''}</button>`;
           }
           crow += '</div>';
           if (hereCount) {
@@ -5065,6 +5148,28 @@ export function createCampaign(opts = {}) {
     }
     if (allyBits.length) msg += ` The allies of ${F.short} condemn you: ${allyBits.join(', ')}.`;
     if (lordBits.length) msg += ` Your lords are shaken: ${lordBits.join(', ')}.`;
+    // A king's death leaves a throne open: a captain of his realm is crowned in his place.
+    if (DIP_FACTIONS.includes(ep.faction) && crowns[ep.faction] && ep.charId === kingIdFor(ep.faction)) {
+      const oldTitle = crowns[ep.faction].title;
+      const rank = String(oldTitle).split(' ')[0] || 'King';
+      const rankOrder = { captain: 0, raider: 1 };
+      const pool = enemyParties.filter((e) => e.faction === ep.faction && e !== ep && !e.executed && !e.turned && rankOrder[e.role] != null);
+      pool.sort((a, b) => (rankOrder[a.role] - rankOrder[b.role]) || (warbandStrength(b) - warbandStrength(a)));
+      const heir = pool[0] || null;
+      if (heir) {
+        const bareName = String(heir.captain || heir.name).replace(/^(Captain|Lord|Lady|King|Queen|Sultan|Sultanah|Prince|Princess)\s+/i, '');
+        const newName = `${rank} ${bareName}`;
+        setCrown(ep.faction, { charId: heir.charId, name: newName, title: oldTitle });
+        heir.name = newName;
+        heir.captain = newName;
+        heir.role = 'lord';
+        heir.readyDay = Math.min(heir.readyDay || 0, day + 1);
+        syncEnemyVisual(heir);
+        msg += ` ${newName} is crowned ${oldTitle} and takes the throne.`;
+      } else {
+        msg += ` No lord of ${F.short} is left to take the crown.`;
+      }
+    }
     msg = msg.trim();
     townSay(msg);
     showToast(msg);
@@ -6410,7 +6515,8 @@ export function createCampaign(opts = {}) {
       const atWar = atWarWithGrey(ep.faction);
       const stance = atWar ? `You are at war with ${F.short}.`
         : dipStatus(ep.faction) === 'alliance' ? `${F.short} is an ally of the Grey.` : `You are at peace with ${F.short}.`;
-      $eb.textContent = `${ep.role === 'lord' ? 'Lord' : 'Captain'} of ${F.name} · ${enemyTotal(ep)} men`;
+      const crown = crownCharForParty(ep);
+      $eb.textContent = `${crown ? crown.title : `${ep.role === 'lord' ? 'Lord' : 'Captain'} of ${F.name}`} · ${enemyTotal(ep)} men`;
       $nm.textContent = ep.name;
       const steel = atWar ? 'You can talk, or draw steel.'
         : dipStatus(ep.faction) === 'alliance' ? 'You can talk. Draw steel to break the alliance and start a war.'
@@ -6608,14 +6714,25 @@ export function createCampaign(opts = {}) {
   // captain and castle captain. A letter rides for a day and a reply takes a day to come
   // back. A rival king writes to ask for peace talks or an alliance when he is ready.
   const PLAYER_SIGN = 'Owen Grayson, King of the Grey';
+  // A named character. A lord crowned king in a rival realm takes the king's name, title
+  // and role, so letters, talk, courts and feasts treat him as the ruler.
   function letterChar(id) {
-    return LETTER_CHARACTERS[id] || null;
+    const base = LETTER_CHARACTERS[id] || null;
+    if (!base) return null;
+    for (const f of DIP_FACTIONS) {
+      const cr = crowns[f];
+      if (cr && cr.charId === id) return { ...base, name: cr.name, title: cr.title, role: 'king' };
+    }
+    return base;
   }
-  function charReachable(C) {
+  function charReachable(C, id = null) {
     if (!C) return false;
     if (C.faction === PLAYER_FACTION) return true;
     const d = dip[C.faction];
-    return !!d && d.status !== 'conquered';
+    if (!d || d.status === 'conquered') return false;
+    const cid = id || (C.role === 'king' ? baseKingId(C.faction) : null);
+    if (cid && deposedKing(cid)) return false;
+    return true;
   }
   function unreadLetters() {
     return letters.items.filter((l) => l.to === 'player' && l.delivered && !l.read).length;
@@ -6631,11 +6748,8 @@ export function createCampaign(opts = {}) {
     return null;
   }
   function kingIdFor(faction) {
-    for (const id of Object.keys(LETTER_CHARACTERS)) {
-      const C = LETTER_CHARACTERS[id];
-      if (C.role === 'king' && C.faction === faction) return id;
-    }
-    return null;
+    const cr = crowns[faction];
+    return cr ? cr.charId : null;
   }
   function escHtml(s) {
     return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -6681,7 +6795,7 @@ export function createCampaign(opts = {}) {
   // What the player can write about, for each character.
   function topicsFor(charId) {
     const C = letterChar(charId);
-    if (!C || !charReachable(C)) return [];
+    if (!C || !charReachable(C, charId)) return [];
     const d = dip[C.faction];
     const rival = C.faction !== PLAYER_FACTION;
     const R = LETTER_RULES;
@@ -6951,7 +7065,9 @@ export function createCampaign(opts = {}) {
   }
 
   function rulerTitle(faction) {
-    const K = LETTER_CHARACTERS[kingIdFor(faction)];
+    const cr = crowns[faction];
+    if (cr && cr.title) return cr.title;
+    const K = letterChar(kingIdFor(faction));
     return K ? K.title : `Ruler of ${(FACTIONS[faction] || fallbackFaction).short}`;
   }
   function peaceOfferBody(faction) {
@@ -7163,9 +7279,10 @@ export function createCampaign(opts = {}) {
         html += `<div class="town-note">Pick who the courier should visit. One letter a day to each person. Postage is ${R.postage} gold, and a letter takes ${R.travelDays} ${R.travelDays === 1 ? 'day' : 'days'} to arrive.</div>`;
         html += '<div class="letter-people">';
         for (const id of Object.keys(LETTER_CHARACTERS)) {
-          const PC = LETTER_CHARACTERS[id];
+          if (deposedKing(id)) continue;
+          const PC = letterChar(id);
           const F = FACTIONS[PC.faction] || fallbackFaction;
-          const reach = charReachable(PC);
+          const reach = charReachable(PC, id);
           const wrote = lettersFromPlayerToday(id);
           html += '<div class="letter-person">' +
             `<div class="letter-head"><i class="dip-flag" style="background-color:${F.color};background-image:url(${flagUrl(F)})"></i><span class="dip-name">${escHtml(PC.name)}</span><span class="dip-badge">${escHtml(PC.title)}</span></div>` +
@@ -7230,7 +7347,7 @@ export function createCampaign(opts = {}) {
   function doSendLetter(charId, topic, companionId = null) {
     const C = letterChar(charId);
     const R = LETTER_RULES;
-    if (!C || !charReachable(C)) { lettersMsg = 'The courier cannot reach that person now.'; renderCourierPanel(); return false; }
+    if (!C || !charReachable(C, charId)) { lettersMsg = 'The courier cannot reach that person now.'; renderCourierPanel(); return false; }
     if (!topicsFor(charId).some((t) => t.id === topic)) { lettersMsg = 'That letter cannot be sent now.'; renderCourierPanel(); return false; }
     if (lettersFromPlayerToday(charId)) { lettersMsg = `You already sent ${C.name} a letter today.`; renderCourierPanel(); return false; }
     let carrier = null;
@@ -7998,7 +8115,7 @@ export function createCampaign(opts = {}) {
       };
       const feastNote = () => {
         if (!grand || !feast) return '';
-        const names = feast.guests.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+        const names = feast.guests.map((id) => (letterChar(id) || {}).name).filter(Boolean);
         return ` The feast is under way in the great hall: ${names.join(', ')}. Stay in ${place} to speak with every guest.`;
       };
       if (result === 'victory') {
@@ -8154,9 +8271,10 @@ export function createCampaign(opts = {}) {
       const d = dip[f];
       const F = FACTIONS[f];
       if (!d || !F || d.status === 'conquered') continue;
-      if (d.status === 'war') { declined.push({ faction: f, name: F.leader }); continue; }
+      if (d.status === 'war') { declined.push({ faction: f, name: rulerName(f) }); continue; }
       const C = COURTS[f] || {};
-      if (C.kingId && LETTER_CHARACTERS[C.kingId]) accepted.push(C.kingId);
+      const kid = kingIdFor(f);
+      if (kid && LETTER_CHARACTERS[kid]) accepted.push(kid);
       if (C.ladyId && LETTER_CHARACTERS[C.ladyId] && court[f] && court[f].status !== 'married') accepted.push(C.ladyId);
       for (const id of Object.keys(LETTER_CHARACTERS)) {
         const G = LETTER_CHARACTERS[id];
@@ -8180,7 +8298,7 @@ export function createCampaign(opts = {}) {
     army.gold -= GRAND_TOURNAMENT.cost;
     const g = grandGuests();
     tournament = { placeId: p.id, round: 1, grand: true, rounds: GRAND_TOURNAMENT.rounds, prize: GRAND_TOURNAMENT.prize, guests: g.accepted };
-    const names = g.accepted.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+    const names = g.accepted.map((id) => (letterChar(id) || {}).name).filter(Boolean);
     const no = g.declined.map((x) => `${x.name} of ${FACTIONS[x.faction].short}`);
     townSay(`A grand tournament is called at ${p.name}! Messengers ride to every kingdom. Guests: ${names.join(', ')}.${no.length ? ` No answer from ${no.join(', ')}: they are at war with the Grey.` : ''} Five rounds in the fighting pit, then a feast in the great hall. The champion wins ${GRAND_TOURNAMENT.prize} gold.`);
     sfxc('horn');
@@ -9361,6 +9479,7 @@ export function createCampaign(opts = {}) {
       },
       questsDone: [...questsDone],
       diplomacy: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...dip[f], label: dipLabel(dip[f].status) }])),
+      crowns: Object.fromEntries(DIP_FACTIONS.map((f) => [f, crowns[f] ? { ...crowns[f] } : null])),
       rivalDiplomacy: Object.fromEntries(Object.entries(rivalDip).map(([k, v]) => [k, { ...v, label: dipLabel(v.status) }])),
       courtship: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...court[f], label: courtStatusLabel(court[f].status) }])),
       letters: {
@@ -9370,11 +9489,10 @@ export function createCampaign(opts = {}) {
         msg: lettersMsg,
         unread: unreadLetters(),
         seq: letters.seq,
-        characters: Object.fromEntries(Object.keys(LETTER_CHARACTERS).map((id) => [id, {
-          ...LETTER_CHARACTERS[id],
-          reachable: charReachable(LETTER_CHARACTERS[id]),
-          topics: topicsFor(id),
-        }])),
+        characters: Object.fromEntries(Object.keys(LETTER_CHARACTERS).map((id) => {
+          const C = letterChar(id);
+          return [id, { ...C, reachable: charReachable(C, id), topics: topicsFor(id) }];
+        })),
         items: letters.items.map((l) => ({ ...l })),
       },
       tournament: tournament
