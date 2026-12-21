@@ -3921,6 +3921,24 @@ window.__ironfield = {
   campaignGrantFief(placeId, lordId) {
     return campaign ? campaign.grantVillage(placeId, lordId) : false;
   },
+  campaignHireCompanion(id) {
+    return campaign ? campaign.hireCompanion(id) : false;
+  },
+  campaignTalkCompanion(id) {
+    return campaign ? campaign.talkCompanion(id) : false;
+  },
+  campaignSetCompanion(id, patch) {
+    return campaign ? campaign.setCompanion(id, patch) : null;
+  },
+  campaignLordGift(id) {
+    return campaign ? campaign.lordGift(id) : false;
+  },
+  campaignSetLoyalty(id, value) {
+    return campaign ? campaign.setLoyalty(id, value) : null;
+  },
+  campaignTurnLord(id) {
+    return campaign ? campaign.turnLord(id) : false;
+  },
   campaignTrain(kind) {
     return campaign ? campaign.train(kind) : false;
   },

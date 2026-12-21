@@ -14,6 +14,7 @@ import {
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
+  COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1218,6 +1219,21 @@ export function createCampaign(opts = {}) {
   // Skills: experience from battles raises your level and gives skill points to spend.
   const skills = { level: 1, xp: 0, points: 1, ranks: {} };
   for (const id of Object.keys(SKILLS)) skills.ranks[id] = 0;
+  // Companions hired into your party, by companion id: { level, xp, awayUntilDay, awayTo }.
+  // While a companion carries a letter by hand, awayUntilDay is set and the talent rests.
+  const companions = {};
+  function resetCompanions() {
+    for (const k of Object.keys(companions)) delete companions[k];
+  }
+  // Loyalty of your lords, by warband id: { value, giftDay, complaintDay }.
+  const lordLoyalty = {};
+  function resetLordLoyalty() {
+    for (const k of Object.keys(lordLoyalty)) delete lordLoyalty[k];
+    for (const ap of allyParties) {
+      lordLoyalty[ap.id] = { value: ap.turned ? LORD_LOYALTY_RULES.turnStart : LORD_LOYALTY_RULES.start, giftDay: 0, complaintDay: 0 };
+    }
+  }
+  resetLordLoyalty();
   function resetSkills() {
     skills.level = 1;
     skills.xp = 0;
@@ -1275,7 +1291,8 @@ export function createCampaign(opts = {}) {
     const it = ITEMS[id];
     if (!it || !p) return 0;
     const R = TRADE_RULES;
-    return Math.max(1, Math.round(it.value * goodTownFactor(p, id) * R.buyMarkup * (1 - R.barterBuy * skillRank('barter'))));
+    const trader = 1 - COMPANION_RULES.traderBuy * companionTalentLevel('trader');
+    return Math.max(1, Math.round(it.value * goodTownFactor(p, id) * R.buyMarkup * (1 - R.barterBuy * skillRank('barter')) * trader));
   }
   function goodSellPriceAt(p, id) {
     const it = ITEMS[id];
@@ -1284,19 +1301,147 @@ export function createCampaign(opts = {}) {
     const R = TRADE_RULES;
     let mul = goodTownFactor(p, id) * R.sellMarkdown * (1 + 0.05 * skillRank('barter'));
     if (p && p.kind === 'town' && p.projects && p.projects.market) mul *= 1 + PROJECT_RULES.market.sellBonus;
+    mul *= 1 + COMPANION_RULES.traderSell * companionTalentLevel('trader');
     return Math.max(1, Math.round(it.value * mul));
   }
   function caravanSellPrice(id) {
     const it = ITEMS[id];
     if (!it) return 0;
     const R = CARAVAN_RULES;
-    return Math.max(1, Math.round(it.value * R.sellMul * (1 - R.barterSell * skillRank('barter'))));
+    const trader = 1 - COMPANION_RULES.traderBuy * companionTalentLevel('trader');
+    return Math.max(1, Math.round(it.value * R.sellMul * (1 - R.barterSell * skillRank('barter')) * trader));
   }
   function caravanBuyPrice(id) {
     const it = ITEMS[id];
     if (!it) return 0;
     const R = CARAVAN_RULES;
-    return Math.max(1, Math.round(it.value * R.buyMul * (1 + 0.05 * skillRank('barter'))));
+    const trader = 1 + COMPANION_RULES.traderSell * companionTalentLevel('trader');
+    return Math.max(1, Math.round(it.value * R.buyMul * (1 + 0.05 * skillRank('barter')) * trader));
+  }
+  // Companions: hired help who ride in your party. Each has one talent and gains levels
+  // from won battles and from carrying your letters by hand. A companion who is away
+  // carrying a letter lends no talent until back.
+  function hiredCompanions() {
+    return Object.keys(companions).filter((id) => COMPANIONS[id]);
+  }
+  function companionPresent(id) {
+    const c = companions[id];
+    return !!c && day >= (c.awayUntilDay || 0);
+  }
+  function companionXpNext(level) {
+    return COMPANION_RULES.xpBase + (Math.max(1, level) - 1) * COMPANION_RULES.xpStep;
+  }
+  function companionTalentId(talent) {
+    let best = null;
+    for (const id of hiredCompanions()) {
+      if (COMPANIONS[id].talent !== talent || !companionPresent(id)) continue;
+      if (!best || companions[id].level > companions[best].level) best = id;
+    }
+    return best;
+  }
+  function companionTalentLevel(talent) {
+    const id = companionTalentId(talent);
+    return id ? companions[id].level : 0;
+  }
+  function companionFree() {
+    for (const id of hiredCompanions()) if (companionPresent(id)) return id;
+    return null;
+  }
+  function companionXpFor(id, n) {
+    const c = companions[id];
+    const R = COMPANION_RULES;
+    if (!c || !(n > 0)) return 0;
+    c.xp += Math.floor(n);
+    let levels = 0;
+    while (c.level < R.maxLevel && c.xp >= companionXpNext(c.level)) {
+      c.xp -= companionXpNext(c.level);
+      c.level += 1;
+      levels += 1;
+    }
+    if (c.level >= R.maxLevel) c.xp = 0;
+    return levels;
+  }
+  // Days the engineer cuts from a siege engine (never below the minimum).
+  function companionSiegeCut(totalDays) {
+    const lv = companionTalentLevel('engineer');
+    if (!lv) return 0;
+    const R = COMPANION_RULES;
+    const cut = R.engineerDays + Math.floor((lv - 1) / 2);
+    return Math.min(Math.max(0, totalDays - R.engineerMinDays), cut);
+  }
+  function companionEffectText(id) {
+    const C = COMPANIONS[id];
+    const R = COMPANION_RULES;
+    const c = companions[id];
+    if (!C || !c) return '';
+    if (!companionPresent(id)) return 'Away from the party, so the talent waits.';
+    const lv = c.level;
+    if (C.talent === 'surgeon') return `Saves ${Math.round(R.surgeonShare * lv * 100)} more of every 100 fallen men from death.`;
+    if (C.talent === 'scout') return `You spot enemy war parties ${R.scoutSight * lv} farther away.`;
+    if (C.talent === 'engineer') {
+      const cut = R.engineerDays + Math.floor((lv - 1) / 2);
+      return `Siege engines take ${cut} ${cut === 1 ? 'day' : 'days'} less to build, but never less than ${R.engineerMinDays} ${R.engineerMinDays === 1 ? 'day' : 'days'}.`;
+    }
+    return `Goods cost ${Math.round(R.traderBuy * lv * 100)}% less and sell for ${Math.round(R.traderSell * lv * 100)}% more in towns and at caravans.`;
+  }
+  function doHireCompanion(id) {
+    const p = openPanelFor;
+    const C = COMPANIONS[id];
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || !C || companions[id]) return false;
+    if (army.gold < C.cost) { townSay(`${C.name} asks ${C.cost} gold. You have ${army.gold}.`); renderTownPanel(); return false; }
+    army.gold -= C.cost;
+    companions[id] = { level: 1, xp: 0, awayUntilDay: 0, awayTo: '' };
+    const msg = `${C.name} joins your party as your ${C.talentName.toLowerCase()}.`;
+    townSay(msg);
+    showToast(msg);
+    sfxc('good');
+    save();
+    refreshPanels();
+    return true;
+  }
+  const compTalk = { id: null, text: '' };
+  const compTalkIdx = {};
+  function talkCompanion(id) {
+    const C = COMPANIONS[id];
+    const c = companions[id];
+    if (!C || !c) return false;
+    if (!companionPresent(id)) {
+      compTalk.id = id;
+      compTalk.text = `${C.name} is away carrying your letter${c.awayTo ? ` to ${c.awayTo}` : ''}. The talent rests until tomorrow.`;
+    } else {
+      const i = compTalkIdx[id] || 0;
+      compTalkIdx[id] = i + 1;
+      compTalk.id = id;
+      compTalk.text = C.lines[i % C.lines.length];
+    }
+    sfxc('click');
+    renderPartyPanel();
+    return true;
+  }
+  // Every companion with you gains XP after a won battle.
+  function companionBattleXp(enemySlain) {
+    const R = COMPANION_RULES;
+    const xpGain = Math.min(R.xpBattleMax, R.xpBattleBase + Math.floor((enemySlain || 0) * R.xpBattlePerFoe));
+    const notes = [];
+    for (const id of hiredCompanions()) {
+      if (!companionPresent(id)) continue;
+      const lv = companionXpFor(id, xpGain);
+      notes.push(`${COMPANIONS[id].name} +${xpGain} XP${lv ? ` · level ${companions[id].level}` : ''}`);
+    }
+    return notes;
+  }
+  // Companions who carried a letter by hand come back at the start of the new day.
+  function updateCompanionsDay() {
+    const msgs = [];
+    for (const id of hiredCompanions()) {
+      const c = companions[id];
+      if (c.awayUntilDay && day >= c.awayUntilDay) {
+        c.awayUntilDay = 0;
+        msgs.push(`${COMPANIONS[id].name} is back from carrying your letter${c.awayTo ? ` to ${c.awayTo}` : ''}.`);
+        c.awayTo = '';
+      }
+    }
+    return msgs;
   }
   // Loot gold with the Scavenger skill.
   function lootGold(base) {
@@ -1635,8 +1780,8 @@ export function createCampaign(opts = {}) {
   }
   // Fallen soldiers: about half of them are only wounded and heal in camp.
   function splitWounded(lost, totalLost) {
-    // Half the fallen are only wounded. Each Field Surgeon rank saves more of them.
-    const share = Math.min(0.85, 0.5 + 0.06 * skillRank('surgeon'));
+    // Half the fallen are only wounded. Each Field Surgeon rank, and a surgeon companion, saves more of them.
+    const share = Math.min(COMPANION_RULES.surgeonCap, 0.5 + 0.06 * skillRank('surgeon') + COMPANION_RULES.surgeonShare * companionTalentLevel('surgeon'));
     const want = totalLost > 0 ? Math.min(totalLost, Math.max(1, Math.round(totalLost * share))) : 0;
     const w = { foot: 0, archer: 0, rider: 0 };
     let got = 0;
@@ -1755,7 +1900,7 @@ export function createCampaign(opts = {}) {
   // own towns and villages. Far off parties stay hidden.
   function enemySeenByPlayer(ep) {
     if (ep.ally) return true;
-    if (Math.hypot(ep.x - party.x, ep.z - party.z) <= ENEMY_SIGHT_RANGE) return true;
+    if (Math.hypot(ep.x - party.x, ep.z - party.z) <= ENEMY_SIGHT_RANGE + COMPANION_RULES.scoutSight * companionTalentLevel('scout')) return true;
     for (const p of places) {
       if (p.owner !== PLAYER_FACTION) continue;
       const sight = p.projects && p.projects.watchtower ? PROJECT_RULES.watchtower.sight : SETTLEMENT_SIGHT_RANGE;
@@ -1908,6 +2053,189 @@ export function createCampaign(opts = {}) {
     let sum = 0;
     for (const p of places) sum += taxOf(p);
     return sum;
+  }
+  // Lord loyalty. Each lord of yours has a loyalty value: gifts, new fiefs and a fair share
+  // of loot raise it; taking back a fief lowers it. A sullen lord takes no risks on his
+  // own, writes a complaint, and at zero leaves to serve a rival king.
+  function loyaltyOf(id) {
+    return lordLoyalty[id] ? lordLoyalty[id].value : 0;
+  }
+  function adjustLoyalty(id, delta) {
+    const L = lordLoyalty[id];
+    if (!L) return null;
+    L.value = clamp(Math.round(L.value + delta), LORD_LOYALTY_RULES.min, LORD_LOYALTY_RULES.max);
+    return L.value;
+  }
+  function loyaltyLabel(v) {
+    const R = LORD_LOYALTY_RULES;
+    if (v <= R.leaveAt) return 'about to leave';
+    if (v < R.lowLoyalty) return 'sullen';
+    if (v < R.start) return 'cool';
+    return 'loyal';
+  }
+  // Remove a warband from the map for good (its model, ring and label go too).
+  function disposeWarbandVisual(w) {
+    if (!w) return;
+    scene.remove(w.model.root);
+    scene.remove(w.ring);
+    if (w.labelEl && w.labelEl.parentNode) w.labelEl.parentNode.removeChild(w.labelEl);
+  }
+  // A newly turned captain rides as a lord of the Grey: he gets a new lord's name and host.
+  function turnedLordDef(def) {
+    const nm = String(def.captain || def.name || '').replace(/^Captain\s+/, '');
+    return {
+      id: def.id, name: `Lord ${nm}`, faction: PLAYER_FACTION, role: 'lord',
+      captain: def.captain || def.name, captainHp: def.captainHp || 150, speed: def.speed || 4,
+      troops: { ...(def.troops || def.defTroops || { foot: 10, archer: 5, rider: 5 }) },
+    };
+  }
+  // A lord whose loyalty has run out leaves your service and rides for a rival king. He
+  // gives up his fiefs and becomes a war party of that kingdom. Returns { name, faction }.
+  function lordLeaves(ap) {
+    if (!ap || !allyParties.includes(ap)) return null;
+    for (const p of places) if (p.lord === ap.id) p.lord = null;
+    // He seeks the king most likely to welcome him: one at war with the Grey first, then
+    // the rival who likes the Grey least.
+    const atWar = DIP_FACTIONS.filter((f) => dip[f] && dip[f].status === 'war');
+    const faction = (atWar.length ? atWar : DIP_FACTIONS.slice().sort((a, b) => ((dip[a] || {}).relation || 0) - ((dip[b] || {}).relation || 0)))[0] || 'atland';
+    const F = FACTIONS[faction] || fallbackFaction;
+    const def = {
+      id: ap.id, name: ap.name, faction, role: 'lord', captain: ap.captain || ap.name,
+      captainHp: ap.captainHp || 160, speed: ap.speed || 4, troops: { ...ap.troops },
+    };
+    allyParties.splice(allyParties.indexOf(ap), 1);
+    delete lordLoyalty[ap.id];
+    disposeWarbandVisual(ap);
+    const ep = makeWarband(def, false);
+    ep.traitor = true;
+    ep.traitorDef = { id: def.id, name: def.name, faction, role: 'lord', captain: def.captain, captainHp: def.captainHp, speed: def.speed, charId: ep.charId, troops: { ...ap.defTroops } };
+    ep.defTroops = { ...ap.defTroops };
+    ep.troops = { ...def.troops };
+    ep.x = ap.x;
+    ep.z = ap.z;
+    ep.yaw = ap.yaw;
+    ep.state = 'march';
+    ep.readyDay = day + 1;
+    ep.seen = enemySeenByPlayer(ep);
+    enemyParties.push(ep);
+    syncEnemyVisual(ep);
+    return { name: def.name, faction, short: F.short, leader: F.leader };
+  }
+  // A sullen lord writes a complaint by courier. It reaches your door the next day.
+  function complaintBody(ap) {
+    const fiefs = fiefsOf(ap.id);
+    const land = fiefs.length
+      ? `I hold ${fiefs.map((p) => p.name).join(' and ')}, and the taxes barely keep my horses fed and my men paid.`
+      : 'I hold no land of my own, and my hall is thin.';
+    const v = loyaltyOf(ap.id);
+    if (ap.id === 'noah') {
+      return `Owen,\n\nI have ridden for the Grey since before the ravens nested on Grey City’s walls, and I have asked for little. ${land} My loyalty is ${v} in 100, and it will not rise by itself.\n\nGrant me a village, send a gift, or let me share the plunder of your wars. A lord who is not valued begins to look at other banners.\n\n${ap.name}`;
+    }
+    return `Owen,\n\nI write plainly, as a soldier should. ${land} The men ask when they will be paid, and I have no good answer. My loyalty is ${v} in 100.\n\nRemember your friends, my king. Send a gift, grant me land, or share with me the loot of your victories. A man who is overlooked looks elsewhere for a lord.\n\n${ap.name}`;
+  }
+  function queueComplaint(ap) {
+    addLetter({
+      from: ap.id, to: 'player', sentDay: day, arriveDay: day + LETTER_RULES.travelDays,
+      kind: 'complaint', subject: `A complaint from ${ap.name}`, body: complaintBody(ap),
+      faction: PLAYER_FACTION, delivered: false, read: false,
+    });
+  }
+  // Every new day: loyalty creeps back toward start for a lord you do not wrong; a sullen
+  // lord writes a complaint now and then; a lord with no loyalty left leaves for a rival king.
+  function updateLordLoyalty() {
+    const R = LORD_LOYALTY_RULES;
+    const msgs = [];
+    for (const ap of [...allyParties]) {
+      const L = lordLoyalty[ap.id];
+      if (!L) continue;
+      if (L.value <= R.leaveAt) {
+        const left = lordLeaves(ap);
+        if (left) {
+          msgs.push(`${left.name} has left your service and rides for ${left.leader} of ${left.short}!`);
+          sfxc('warn');
+        }
+        continue;
+      }
+      if (L.value < R.start) L.value = Math.min(R.start, L.value + R.driftUp);
+      if (L.value < R.complaintBelow && (L.complaintDay === 0 || day >= L.complaintDay + R.complaintEvery)) {
+        L.complaintDay = day;
+        queueComplaint(ap);
+      }
+    }
+    return msgs;
+  }
+  function doLordGift(lordId) {
+    const ap = allyParties.find((a) => a.id === lordId);
+    const L = lordLoyalty[lordId];
+    const R = LORD_LOYALTY_RULES;
+    if (!ap || !L) return false;
+    if (L.giftDay === day) { ordersMsg = `${ap.name} has already had a gift from you today.`; renderOrdersPanel(); return false; }
+    if (army.gold < R.giftCost) { ordersMsg = `A fitting gift costs ${R.giftCost} gold. You have ${army.gold}.`; renderOrdersPanel(); return false; }
+    army.gold -= R.giftCost;
+    L.giftDay = day;
+    const v = adjustLoyalty(lordId, R.giftGain);
+    ordersMsg = `You give ${ap.name} a gift of ${R.giftCost} gold. His loyalty is now ${v}/100.`;
+    sfxc('coin');
+    showToast(ordersMsg);
+    save();
+    renderOrdersPanel();
+    updateHud();
+    return true;
+  }
+  // Offer a captured rival captain a place in the Grey. He brings his old host, becomes one
+  // of your lords and must earn his keep: he starts with low loyalty. His old kingdom
+  // loses favour with you.
+  function doTurnLord(id) {
+    const p = openPanelFor;
+    const ep = enemyParties.find((e) => e.id === id);
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || !ep || ep.turned) return false;
+    if (ep.role !== 'captain') return false;
+    const inParty = army.captiveLords.includes(id);
+    const inDungeon = dungeonOf(p).includes(id);
+    if (!inParty && !inDungeon) return false;
+    const R = LORD_LOYALTY_RULES;
+    if (army.gold < R.turnCost) { townSay(`A place in the Grey needs a gift of ${R.turnCost} gold. You have ${army.gold}.`); renderTownPanel(); return false; }
+    army.gold -= R.turnCost;
+    army.captiveLords = army.captiveLords.filter((x) => x !== id);
+    p.dungeon = dungeonOf(p).filter((x) => x !== id);
+    ep.turned = true;
+    ep.alive = false;
+    ep.state = 'gone';
+    ep.siegeDaysLeft = 0;
+    ep.targetId = null;
+    ep.aidId = null;
+    ep.troops = { ...ep.defTroops };
+    syncEnemyVisual(ep);
+    const def = turnedLordDef({ ...ep, troops: { ...ep.defTroops } });
+    const ap = makeWarband(def, true);
+    ap.turned = true;
+    allyParties.push(ap);
+    ensureWarbandFigure(ap);
+    syncEnemyVisual(ap);
+    lordLoyalty[ap.id] = { value: R.turnStart, giftDay: 0, complaintDay: 0 };
+    const note = bumpRelation(ep.faction, -R.turnFavourLoss);
+    townSay(`${captiveName(ep)} kneels and swears service to the Grey as ${ap.name}. He rides out from Grey City with ${warbandTotal(ap)} men. His loyalty is ${R.turnStart}/100 and must be earned.${note}`);
+    showToast(`${ap.name} turns his cloak and joins the Grey.`);
+    sfxc('good');
+    save();
+    refreshPanels();
+    updateLabelStates();
+    return true;
+  }
+  // Take extra warbands off the map before a new campaign starts: lords who turned to the
+  // Grey and Grey lords who left for a rival king.
+  function removeExtraWarbands() {
+    for (let i = allyParties.length - 1; i >= 0; i -= 1) {
+      if (!allyParties[i].turned) continue;
+      disposeWarbandVisual(allyParties[i]);
+      allyParties.splice(i, 1);
+    }
+    for (let i = enemyParties.length - 1; i >= 0; i -= 1) {
+      if (!enemyParties[i].traitor) continue;
+      disposeWarbandVisual(enemyParties[i]);
+      enemyParties.splice(i, 1);
+    }
+    for (const ep of enemyParties) { ep.turned = false; ep.traitor = false; ep.traitorDef = null; }
   }
   function applyPlaceLook(p) {
     const l = labels.find((x) => x.place === p);
@@ -2155,11 +2483,12 @@ export function createCampaign(opts = {}) {
           id: ep.id, x: ep.x, z: ep.z, yaw: ep.yaw, alive: ep.alive, state: ep.state,
           respawnDay: ep.respawnDay, readyDay: ep.readyDay, siegeDaysLeft: ep.siegeDaysLeft,
           targetId: ep.targetId, lastRaidId: ep.lastRaidId, aidId: ep.aidId || null, troops: { ...ep.troops },
+          turned: !!ep.turned, traitor: ep.traitorDef ? { ...ep.traitorDef, troops: { ...ep.traitorDef.troops } } : null,
         })),
         allies: allyParties.map((ap) => ({
           id: ap.id, x: ap.x, z: ap.z, yaw: ap.yaw, alive: ap.alive, state: ap.state,
           respawnDay: ap.respawnDay, readyDay: ap.readyDay, huntId: ap.huntId, raidId: ap.raidId, aidId: ap.aidId || null,
-          order: ap.order ? { ...ap.order } : null,
+          order: ap.order ? { ...ap.order } : null, turned: !!ap.turned,
           troops: { ...ap.troops },
         })),
         contracts: { active: contracts.active.map((c) => ({ ...c })), seq: contracts.seq },
@@ -2168,6 +2497,8 @@ export function createCampaign(opts = {}) {
         skills: { level: skills.level, xp: skills.xp, points: skills.points, ranks: { ...skills.ranks } },
         courtship: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...court[f] }])),
         letters: { seq: letters.seq, items: letters.items.map((l) => ({ ...l })) },
+        companions: Object.fromEntries(hiredCompanions().map((id) => [id, { level: companions[id].level, xp: companions[id].xp, awayUntilDay: companions[id].awayUntilDay || 0, awayTo: companions[id].awayTo || '' }])),
+        lordLoyalty: Object.fromEntries(Object.keys(lordLoyalty).map((id) => [id, { ...lordLoyalty[id] }])),
         tournament: tournament ? { ...tournament, guests: tournament.guests ? [...tournament.guests] : [] } : null,
         feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
         rivalEvents: Object.fromEntries(DIP_FACTIONS.map((f) => [f, rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null])),
@@ -2375,6 +2706,65 @@ export function createCampaign(opts = {}) {
       const ws = weaponSkillFor(army.weapon);
       skills.ranks[ws] = clamp(Math.max(skills.ranks[ws] || 0, oldWeaponRank), 0, SKILL_MAX_RANK);
     }
+    // Extra warbands from the last campaign: captains who turned to the Grey (saved in
+    // `allies`) and Grey lords who left for a rival king (saved in `enemies`). A lord who
+    // left your service is saved as a traitor war party, so he is no ally any more.
+    if (Array.isArray(data.allies)) {
+      const savedAllyIds = new Set(data.allies.map((a) => a && a.id));
+      for (let i = allyParties.length - 1; i >= 0; i -= 1) {
+        if (savedAllyIds.has(allyParties[i].id)) continue;
+        disposeWarbandVisual(allyParties[i]);
+        allyParties.splice(i, 1);
+      }
+    }
+    for (const sa of Array.isArray(data.allies) ? data.allies : []) {
+      if (allyParties.some((a) => a.id === sa.id)) continue;
+      const def = ENEMY_PARTIES.find((d) => d.id === sa.id && d.role === 'captain');
+      if (!def) continue;
+      const ap = makeWarband(turnedLordDef(def), true);
+      ap.turned = true;
+      allyParties.push(ap);
+      ensureWarbandFigure(ap);
+      const old = enemyParties.find((e) => e.id === def.id);
+      if (old) { old.turned = true; old.alive = false; old.state = 'gone'; old.respawnDay = 0; syncEnemyVisual(old); }
+    }
+    for (const se of Array.isArray(data.enemies) ? data.enemies : []) {
+      if (!se.traitor || enemyParties.some((e) => e.id === se.id)) continue;
+      const d = se.traitor;
+      if (!d || typeof d.id !== 'string') continue;
+      const ep = makeWarband({
+        id: d.id, name: d.name || 'Oathbreaker', faction: FACTIONS[d.faction] && d.faction !== PLAYER_FACTION ? d.faction : 'atland',
+        role: 'lord', captain: d.captain || d.name || 'Oathbreaker', captainHp: d.captainHp || 160, speed: d.speed || 4, charId: d.charId || undefined,
+        troops: { ...(d.troops || { foot: 10, archer: 5, rider: 5 }) },
+      }, false);
+      ep.traitor = true;
+      ep.traitorDef = { ...d, troops: { ...(d.troops || {}) } };
+      ep.defTroops = { ...(d.troops || ep.defTroops) };
+      enemyParties.push(ep);
+    }
+    // Companions and lords' loyalty. Older saves start with none hired and content lords.
+    resetCompanions();
+    if (data.companions && typeof data.companions === 'object') {
+      for (const id of Object.keys(COMPANIONS)) {
+        const sc = data.companions[id];
+        if (!sc) continue;
+        companions[id] = {
+          level: clamp(Math.floor(sc.level || 1), 1, COMPANION_RULES.maxLevel),
+          xp: Math.max(0, Math.floor(sc.xp || 0)),
+          awayUntilDay: Math.max(0, Math.floor(sc.awayUntilDay || 0)),
+          awayTo: typeof sc.awayTo === 'string' ? sc.awayTo : '',
+        };
+      }
+    }
+    resetLordLoyalty();
+    for (const ap of allyParties) {
+      const sl = data.lordLoyalty && data.lordLoyalty[ap.id];
+      if (!sl) continue;
+      const L = lordLoyalty[ap.id];
+      L.value = clamp(Math.floor(sl.value != null ? sl.value : L.value), LORD_LOYALTY_RULES.min, LORD_LOYALTY_RULES.max);
+      L.giftDay = Math.max(0, Math.floor(sl.giftDay || 0));
+      L.complaintDay = Math.max(0, Math.floor(sl.complaintDay || 0));
+    }
     for (const sp of data.places || []) {
       const p = byId.get(sp.id);
       if (!p) continue;
@@ -2411,6 +2801,13 @@ export function createCampaign(opts = {}) {
     for (const se of data.enemies || []) {
       const ep = enemyParties.find((e) => e.id === se.id);
       if (!ep) continue;
+      if (ep.turned) {
+        ep.alive = false;
+        ep.state = 'gone';
+        ep.respawnDay = 0;
+        syncEnemyVisual(ep);
+        continue;
+      }
       ep.x = clamp(se.x * coordScale, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
       ep.z = clamp(se.z * coordScale, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
       ep.yaw = se.yaw || 0;
@@ -2546,6 +2943,11 @@ export function createCampaign(opts = {}) {
     }
     resetDiplomacy();
     resetRivalDiplomacy();
+    removeExtraWarbands();
+    resetLordLoyalty();
+    resetCompanions();
+    compTalk.id = null;
+    compTalk.text = '';
     resetEnemyParties();
     resetRivalEvents();
     resetCaravans();
@@ -3374,6 +3776,9 @@ export function createCampaign(opts = {}) {
   function updateAllyParties(dt) {
     for (const ap of allyParties) {
       ap.speedNow = 0;
+      // A sullen lord (loyalty under the threshold) takes fewer risks: no aid rides and no
+      // hunting of his own. He still obeys an order you give him.
+      const loyal = loyaltyOf(ap.id) >= LORD_LOYALTY_RULES.lowLoyalty;
       if (!ap.alive) {
         if (day >= ap.respawnDay) {
           const gc = greyCity();
@@ -3414,7 +3819,7 @@ export function createCampaign(opts = {}) {
       // Ride to join a siege camp of yours outside an enemy town.
       if (ap.siegeAidId) {
         const sp = byId.get(ap.siegeAidId);
-        if (!siegeOp || siegeOp.placeId !== ap.siegeAidId || !sp || sp.owner === PLAYER_FACTION || !atWarWithGrey(sp.owner)) {
+        if (!loyal || !siegeOp || siegeOp.placeId !== ap.siegeAidId || !sp || sp.owner === PLAYER_FACTION || !atWarWithGrey(sp.owner)) {
           ap.siegeAidId = null;
         } else {
           ap.state = 'march';
@@ -3435,7 +3840,7 @@ export function createCampaign(opts = {}) {
         ap.aidId = null;
         let best = null;
         let bd = CAPITAL_AID_RANGE;
-        for (const q of places) {
+        for (const q of (loyal ? places : [])) {
           if (q.kind !== 'town' || q.owner !== PLAYER_FACTION) continue;
           if (!enemyParties.some((e) => e.alive && e.state === 'siege' && e.targetId === q.id)) continue;
           const d = Math.hypot(q.x - ap.x, q.z - ap.z);
@@ -3507,6 +3912,20 @@ export function createCampaign(opts = {}) {
           }
           continue;
         }
+      }
+      // A sullen lord takes no risks on his own: he stays by Grey City unless you order him out.
+      if (!loyal) {
+        ap.state = 'muster';
+        ap.huntId = null;
+        ap.raidId = null;
+        const gcS = greyCity();
+        if (gcS) {
+          const home = homeSpot(ap, gcS);
+          if (Math.hypot(home.x - ap.x, home.z - ap.z) > 1) moveEnemyToward(ap, home.x, home.z, ap.speed * 0.7, dt);
+        }
+        syncEnemyVisual(ap);
+        animateEnemy(ap, dt);
+        continue;
       }
       ap.state = 'march';
       let foe = ap.huntId ? enemyParties.find((e) => e.id === ap.huntId && e.alive && wantsFight(ap, warbandStrength(e))) : null;
@@ -4028,6 +4447,27 @@ export function createCampaign(opts = {}) {
       }
       // Trade goods: buy cheap where they are made, sell them where they are dear.
       html += tradeGoodsHtml(p, false);
+      // Companions: hire them in your towns to lend you their talents.
+      if (p.kind === 'town') {
+        const free = Object.keys(COMPANIONS).filter((id) => !companions[id]);
+        html += '<div class="town-row"><span class="town-row-label">Companions</span>';
+        if (free.length) {
+          for (const id of free) {
+            const C = COMPANIONS[id];
+            html += `<button class="act-btn" type="button" data-act="hire-companion" data-comp="${id}"${army.gold < C.cost ? ' disabled' : ''}>Hire ${C.name} <em>${C.cost} gold · ${C.talentName}</em></button>`;
+          }
+        } else {
+          html += '<span class="contract-text">Every companion already rides with you.</span>';
+        }
+        html += '</div>';
+        let cnote = free.length ? free.map((id) => `${COMPANIONS[id].name}: ${COMPANIONS[id].desc}`).join(' ') : '';
+        const hiredNow = hiredCompanions();
+        if (hiredNow.length) {
+          const bits = hiredNow.map((id) => `${COMPANIONS[id].name} (${COMPANIONS[id].talentName}, level ${companions[id].level}${companionPresent(id) ? '' : ', away'})`);
+          cnote += `${cnote ? ' ' : ''}Riding with you: ${bits.join(', ')}.`;
+        }
+        if (cnote.trim()) html += `<div class="town-note">${cnote.trim()}</div>`;
+      }
       // Prisoners: sell captured soldiers, ransom captured lords and captains, or lock
       // them in the dungeon of your capital (towns only).
       const jail = dungeonOf(p);
@@ -4037,14 +4477,19 @@ export function createCampaign(opts = {}) {
         if (army.prisoners > 0) {
           row += `<button class="act-btn" type="button" data-act="sell-prisoners">Sell ${army.prisoners} ${army.prisoners === 1 ? 'prisoner' : 'prisoners'} <em>${army.prisoners * PRISONER_GOLD} gold</em></button>`;
         }
+        const canTurn = (ep) => ep.role === 'captain' && !ep.turned;
         for (const id of army.captiveLords) {
           const ep = enemyParties.find((e) => e.id === id);
           if (!ep) continue;
           if (canJail) row += `<button class="act-btn" type="button" data-act="imprison" data-lord="${id}">Imprison ${captiveName(ep)} <em>in the dungeon</em></button>`;
           row += `<button class="act-btn" type="button" data-act="ransom-lord" data-lord="${id}">Ransom ${captiveName(ep)} <em>${ransomFor(id)} gold</em></button>`;
+          if (canTurn(ep)) row += `<button class="act-btn war" type="button" data-act="turn-lord" data-lord="${id}"${army.gold < LORD_LOYALTY_RULES.turnCost ? ' disabled' : ''}>Offer ${captiveName(ep)} a place in the Grey <em>${LORD_LOYALTY_RULES.turnCost} gold</em></button>`;
         }
         row += '</div>';
         html += row;
+        if (army.captiveLords.some((id) => { const e = enemyParties.find((q) => q.id === id); return e && canTurn(e); })) {
+          html += `<div class="town-note">A captured captain can be offered a place in the Grey. He then rides as your lord, with his own loyalty to earn. His old kingdom will not forgive it.</div>`;
+        }
       }
       if (canJail && jail.length) {
         let drow = '<div class="town-row"><span class="town-row-label">Dungeon</span>';
@@ -4052,11 +4497,12 @@ export function createCampaign(opts = {}) {
           const ep = enemyParties.find((e) => e.id === id);
           if (!ep) continue;
           drow += `<span class="contract-item"><span class="contract-text">${captiveName(ep)} <em>${ep.role === 'lord' ? 'lord' : 'captain'} of ${ep.factionDef.short}</em></span>` +
+            (ep.role === 'captain' && !ep.turned ? `<button class="act-btn" type="button" data-act="turn-lord" data-lord="${id}"${army.gold < LORD_LOYALTY_RULES.turnCost ? ' disabled' : ''}>Turn <em>${LORD_LOYALTY_RULES.turnCost} gold</em></button>` : '') +
             `<button class="act-btn" type="button" data-act="ransom-lord" data-lord="${id}">Ransom <em>${ransomFor(id)} gold</em></button></span>`;
         }
         drow += '</div>';
         html += drow;
-        html += `<div class="town-note">Locked in ${p.name}'s dungeon. They do not escape, and their war parties stay away while you hold ${p.name}. You may still ransom them for gold.</div>`;
+        html += `<div class="town-note">Locked in ${p.name}'s dungeon. They do not escape, and their war parties stay away while you hold ${p.name}. You may still ransom them for gold, or offer a captain a place in the Grey.</div>`;
       }
       // Town contracts: work posted on this town's board, and goods to hand in here.
       if (p.kind === 'town') {
@@ -4118,11 +4564,11 @@ export function createCampaign(opts = {}) {
         } else {
           let grow = '<div class="town-row"><span class="town-row-label">Grant to</span>';
           for (const ap of allyParties) {
-            grow += `<button class="act-btn" type="button" data-act="grant-village" data-lord="${ap.id}">${ap.name} <em>his to rule</em></button>`;
+            grow += `<button class="act-btn" type="button" data-act="grant-village" data-lord="${ap.id}">${ap.name} <em>his to rule · loyalty ${loyaltyOf(ap.id)}</em></button>`;
           }
           grow += '</div>';
           html += grow;
-          html += `<div class="town-note">Grant this ${what} to a lord and it becomes his to tax and care for. In return his war party grows a little each day.</div>`;
+          html += `<div class="town-note">Grant this ${what} to a lord and it becomes his to tax and care for. In return his war party grows a little each day, and a new fief pleases him: his loyalty rises.</div>`;
         }
       }
       // Town projects: a market, a watchtower or a mill, built one at a time in a town.
@@ -4603,7 +5049,7 @@ export function createCampaign(opts = {}) {
     for (const ap of allyParties) {
       const left = Math.max(0, ap.respawnDay - day);
       const note = ap.alive ? `${warbandTotal(ap)} men` : `raising a new host, back in ${left} ${left === 1 ? 'day' : 'days'}`;
-      roster += `<div class="party-line"><span>Lord</span><b>${ap.name} · ${note}</b></div>`;
+      roster += `<div class="party-line"><span>Lord</span><b>${ap.name} · ${note} · loyal ${loyaltyOf(ap.id)}</b></div>`;
     }
     const foodBits = Object.keys(FOODS).filter((k) => (army.foodStock[k] || 0) > 0)
       .map((k) => `${FOODS[k].name} ×${army.foodStock[k]} (${foodDaysLeft(k)} ${foodDaysLeft(k) === 1 ? 'day' : 'days'})`);
@@ -4638,6 +5084,25 @@ export function createCampaign(opts = {}) {
           `<button class="act-btn" type="button" data-act="skill" data-skill="${id}"${can ? '' : ' disabled'}>+</button></div>`;
       }
       $skills.innerHTML = shtml;
+    }
+    // Companions who ride with you: their talent, level and a word or two.
+    const $comps = $('party-companions');
+    if ($comps) {
+      let chtml = '';
+      const hired = hiredCompanions();
+      if (!hired.length) chtml += '<div class="party-inv-empty">No companions ride with you yet. Hire one in a town you own.</div>';
+      for (const id of hired) {
+        const C = COMPANIONS[id];
+        const c = companions[id];
+        const present = companionPresent(id);
+        const xpText = c.level < COMPANION_RULES.maxLevel ? ` · ${c.xp}/${companionXpNext(c.level)} XP` : ' · top level';
+        const note = present ? companionEffectText(id) : `Away carrying your letter${c.awayTo ? ` to ${c.awayTo}` : ''}. Back tomorrow; the talent rests until then.`;
+        chtml += `<div class="party-item"><span><span class="nm">${C.name}</span><span class="qty">Level ${c.level} · ${C.talentName}${xpText}</span>` +
+          `<span class="item-desc">${note}</span></span>` +
+          `<button class="act-btn" type="button" data-act="comp-talk" data-comp="${id}">Talk</button></div>`;
+        if (compTalk.id === id && compTalk.text) chtml += `<div class="gear-desc">${escHtml(compTalk.text)}</div>`;
+      }
+      $comps.innerHTML = chtml;
     }
     if (!army.inv.length) {
       $('party-inv').innerHTML = '<div class="party-inv-empty">Empty. Raid villages and siege capitals for loot.</div>';
@@ -4732,14 +5197,18 @@ export function createCampaign(opts = {}) {
     const targetParty = ap.order && ap.order.type === 'attack' ? enemyParties.find((e) => e.id === ap.order.partyId) : null;
     const men = enemyTotal(ap);
     const orderText = target ? `raid ${target.name}` : targetParty ? `attack ${targetParty.name}` : '';
+    const loyal = loyaltyOf(ap.id);
+    const loyalBit = `Loyalty ${loyal}/100 · ${loyaltyLabel(loyal)}`;
     if (!ap.alive) {
       const left = Math.max(0, ap.respawnDay - day);
-      $ordersInfo.textContent = `Raising a new host, back in ${left} ${left === 1 ? 'day' : 'days'}.` +
+      $ordersInfo.textContent = `Raising a new host, back in ${left} ${left === 1 ? 'day' : 'days'}. ${loyalBit}.` +
         (orderText ? ` Order: ${orderText}.` : '');
     } else if (orderText) {
-      $ordersInfo.textContent = `${men} men · Order: ${orderText}.`;
+      $ordersInfo.textContent = `${men} men · ${loyalBit} · Order: ${orderText}.`;
+    } else if (loyal < LORD_LOYALTY_RULES.lowLoyalty) {
+      $ordersInfo.textContent = `${men} men · ${loyalBit}. He stays home and takes no risks unless you give him an order.`;
     } else {
-      $ordersInfo.textContent = `${men} men · No special order. He hunts enemy war parties and raids villages on his own.`;
+      $ordersInfo.textContent = `${men} men · ${loyalBit} · No special order. He hunts enemy war parties and raids villages on his own.`;
     }
     const enemies = places.filter((p) => p.owner !== PLAYER_FACTION && atWarWithGrey(p.owner));
     const attackFoes = enemyParties.filter((e) => e.alive && atWarWithGrey(e.faction) && !isImprisoned(e.id));
@@ -4757,7 +5226,12 @@ export function createCampaign(opts = {}) {
       row += '</div>';
       return row;
     };
-    let html = '<div class="town-row"><span class="town-row-label">Order</span>' +
+    const L = lordLoyalty[ap.id];
+    const gifted = !!(L && L.giftDay === day);
+    const canGift = !!L && !gifted && army.gold >= LORD_LOYALTY_RULES.giftCost;
+    let html = '<div class="town-row"><span class="town-row-label">Lord</span>' +
+      `<button class="act-btn" type="button" data-gift="${ap.id}"${canGift ? '' : ' disabled'}>Give a gift <em>${gifted ? 'gifted today' : `${LORD_LOYALTY_RULES.giftCost} gold · +${LORD_LOYALTY_RULES.giftGain} loyalty`}</em></button></div>`;
+    html += '<div class="town-row"><span class="town-row-label">Order</span>' +
       `<button class="act-btn" type="button" data-order="hunt"${ap.order ? '' : ' disabled'}>Hunt on his own <em>${ap.order ? 'call off the order' : 'current'}</em></button></div>`;
     if (attackFoes.length) {
       let arow = '<div class="town-row"><span class="town-row-label">Attack a war party</span>';
@@ -4772,7 +5246,7 @@ export function createCampaign(opts = {}) {
     }
     html += raidRow('Raid a village', enemies.filter((p) => p.kind === 'village'));
     html += raidRow('Raid a town', enemies.filter((p) => p.kind === 'town'));
-    html += `<div class="town-note">Tell your captain to attack a chosen enemy war party, or to raid a village or town. A village raid burns the fields and stops its tax until it recovers. A town raid cuts the castle garrison and gives you gold. A raided settlement recovers in ${RAID_RECOVERY_DAYS} days. Enemy parties far from your riders are unscouted: their strength is unknown.</div>`;
+    html += `<div class="town-note">Tell your captain to attack a chosen enemy war party, or to raid a village or town. A village raid burns the fields and stops its tax until it recovers. A town raid cuts the castle garrison and gives you gold. A raided settlement recovers in ${RAID_RECOVERY_DAYS} days. Enemy parties far from your riders are unscouted: their strength is unknown. Loyalty rises with gifts, a new fief and a fair share of loot, and falls when you take a fief back. A sullen lord (under ${LORD_LOYALTY_RULES.lowLoyalty}) takes no risks on his own. A lord at ${LORD_LOYALTY_RULES.leaveAt} loyalty leaves for a rival king, and a lord who fights beside you in a storm takes his share of the plunder.</div>`;
     $ordersActions.innerHTML = html;
     $ordersStatus.textContent = ordersMsg;
   }
@@ -6564,15 +7038,19 @@ export function createCampaign(opts = {}) {
         } else if (already) {
           html += `<div class="town-note">You already sent ${escHtml(C.name)} a letter today. The courier rides again tomorrow.</div>`;
         } else {
-          html += `<div class="town-note">Choose what the letter says. The courier asks ${R.postage} gold and takes ${R.travelDays} ${R.travelDays === 1 ? 'day' : 'days'} each way. You have ${army.gold} gold.</div>`;
+          const freeId = companionFree();
+          const freeComp = freeId ? COMPANIONS[freeId] : null;
+          html += `<div class="town-note">Choose what the letter says. The courier asks ${R.postage} gold and takes ${R.travelDays} ${R.travelDays === 1 ? 'day' : 'days'} each way. You have ${army.gold} gold.` +
+            (freeComp ? ` Or ${freeComp.name} can carry it by hand: no postage, the reader gets it today and the reply comes a day sooner. ${freeComp.name} is then away until tomorrow and lends no talent until back.` : '') + '</div>';
           for (const t of topics) {
             const can = army.gold >= R.postage;
             html += '<div class="letter-topic">' +
               `<div class="town-note"><b>${escHtml(t.label)}</b> — ${escHtml(t.desc)}</div>` +
-              `<div class="town-row"><button class="act-btn" type="button" data-letter="send" data-to="${lettersTo}" data-topic="${t.id}"${can ? '' : ' disabled'}>Send letter <em>${R.postage} gold</em></button></div>` +
-              '</div>';
+              `<div class="town-row"><button class="act-btn" type="button" data-letter="send" data-to="${lettersTo}" data-topic="${t.id}"${can ? '' : ' disabled'}>Send letter <em>${R.postage} gold</em></button>` +
+              (freeComp ? `<button class="act-btn" type="button" data-letter="send-comp" data-to="${lettersTo}" data-topic="${t.id}" data-comp="${freeId}">Send with ${escHtml(freeComp.name)} by hand <em>free · reply sooner</em></button>` : '') +
+              '</div></div>';
           }
-          if (army.gold < R.postage) html += `<div class="town-note">You need ${R.postage} gold for the courier.</div>`;
+          if (army.gold < R.postage && !freeComp) html += `<div class="town-note">You need ${R.postage} gold for the courier.</div>`;
         }
         html += '<div class="town-row"><button class="act-btn" type="button" data-letter="back">Choose another person</button></div></div>';
       } else {
@@ -6640,14 +7118,29 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
-  function doSendLetter(charId, topic) {
+  // Send a letter. With companionId set, that companion carries it by hand: no postage,
+  // the reader gets it today and the reply comes a day sooner, but the companion is then
+  // away until the next day and lends no talent until back.
+  function doSendLetter(charId, topic, companionId = null) {
     const C = letterChar(charId);
     const R = LETTER_RULES;
     if (!C || !charReachable(C)) { lettersMsg = 'The courier cannot reach that person now.'; renderCourierPanel(); return false; }
     if (!topicsFor(charId).some((t) => t.id === topic)) { lettersMsg = 'That letter cannot be sent now.'; renderCourierPanel(); return false; }
-    if (lettersFromPlayerToday(charId)) { lettersMsg = `You already wrote to ${C.name} today.`; renderCourierPanel(); return false; }
-    if (army.gold < R.postage) { lettersMsg = `The courier asks ${R.postage} gold. You have ${army.gold}.`; renderCourierPanel(); return false; }
-    army.gold -= R.postage;
+    if (lettersFromPlayerToday(charId)) { lettersMsg = `You already sent ${C.name} a letter today.`; renderCourierPanel(); return false; }
+    let carrier = null;
+    if (companionId) {
+      if (!COMPANIONS[companionId] || !companions[companionId] || !companionPresent(companionId)) {
+        lettersMsg = 'That companion cannot carry a letter today.';
+        renderCourierPanel();
+        return false;
+      }
+      carrier = COMPANIONS[companionId];
+    } else if (army.gold < R.postage) {
+      lettersMsg = `The courier asks ${R.postage} gold. You have ${army.gold}.`;
+      renderCourierPanel();
+      return false;
+    }
+    if (!carrier) army.gold -= R.postage;
     const subject = topic === 'courtesy' ? (C.role === 'lady' ? `A letter for ${C.name}` : 'Greetings from Grey City')
       : topic === 'news' ? 'News from the Grey'
         : topic === 'request-peace' ? 'Let us speak of peace'
@@ -6656,7 +7149,7 @@ export function createCampaign(opts = {}) {
       from: 'player',
       to: charId,
       sentDay: day,
-      arriveDay: day + R.travelDays,
+      arriveDay: carrier ? day : day + R.travelDays,
       kind: 'outgoing',
       topic,
       subject,
@@ -6665,11 +7158,28 @@ export function createCampaign(opts = {}) {
       arrived: false,
       delivered: true,
       read: true,
+      carriedBy: carrier ? companionId : null,
     });
-    lettersMsg = `Your letter to ${C.name} is on its way. The courier will deliver it on day ${l.arriveDay}.`;
-    sfxc('page');
-    showToast(`A courier rides for ${C.name}.`);
+    if (carrier) {
+      // Hand delivery: the reader has the letter now and sends a reply by courier.
+      l.arrived = true;
+      const reply = resolveOutgoingLetter(l, C);
+      if (reply) addLetter(reply);
+      const cc = companions[companionId];
+      cc.awayUntilDay = day + 1;
+      cc.awayTo = C.name;
+      const lv = companionXpFor(companionId, COMPANION_RULES.xpLetter);
+      lettersMsg = `${carrier.name} rides for ${C.name} with your letter today and will be back tomorrow. The reply is on its way.` +
+        (lv ? ` ${carrier.name} reached level ${cc.level}.` : ` ${carrier.name} gains ${COMPANION_RULES.xpLetter} XP.`);
+      sfxc('page');
+      showToast(`${carrier.name} rides for ${C.name} with your letter.`);
+    } else {
+      lettersMsg = `Your letter to ${C.name} is on its way. The courier will deliver it on day ${l.arriveDay}.`;
+      sfxc('page');
+      showToast(`A courier rides for ${C.name}.`);
+    }
     save();
+    refreshPanels();
     renderCourierPanel();
     return true;
   }
@@ -6920,6 +7430,8 @@ export function createCampaign(opts = {}) {
         rows.push({ label: 'Loot', value: `${gold} gold · ${food} food · ${goods} ${ITEMS[good].name}` });
         if (done.length) rows.push({ label: 'Rewards', value: done.join(' ') });
         rows.push(xp);
+        const compXp = companionBattleXp(enemySlain);
+        if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
         if (ep) rows.push({ label: 'Diplomacy', value: `${FACTIONS[ep.faction].short}: ${dipLabel(dipStatus(ep.faction))} · favour ${dip[ep.faction].relation}` });
         if (leader) {
           rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
@@ -6984,6 +7496,8 @@ export function createCampaign(opts = {}) {
         if (prisoners) rows.push({ label: 'Prisoners', value: `${prisoners} ${prisoners === 1 ? 'man' : 'men'} · sell them in one of your towns` });
         if (done.length) rows.push({ label: 'Rewards', value: done.join(' ') });
         rows.push(xp);
+        const compXp = companionBattleXp(enemySlain);
+        if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
         if (dip[p.owner]) rows.push({ label: 'Diplomacy', value: `${FACTIONS[p.owner].short}: ${dipLabel(dipStatus(p.owner))} · favour ${dip[p.owner].relation}` });
       } else {
         const c = applyCasualties(retreat ? 0.1 : 0.2);
@@ -7145,6 +7659,8 @@ export function createCampaign(opts = {}) {
           rows.push({ label: 'Loot', value: `${gold} gold · ${food} food · ${goods} ${ITEMS[good].name}` });
           if (done.length) rows.push({ label: 'Rewards', value: done.join(' ') });
           rows.push(xp);
+          const compXp = companionBattleXp(enemySlain);
+          if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
           if (leader) rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
           // The walls held: you are still in the town, ready for the next attack.
           atTown = p;
@@ -7222,6 +7738,18 @@ export function createCampaign(opts = {}) {
         const gold = lootGold(140 + Math.floor(Math.random() * 40));
         const food = 14;
         army.gold += gold;
+        // Your lords who stormed the walls with you take a fair share of the plunder, and
+        // they remember it.
+        const shareLords = myAid.filter((w) => allyParties.includes(w) && w.alive);
+        const shareEach = Math.round(gold * LORD_LOYALTY_RULES.shareLootShare);
+        let shareTotal = 0;
+        const shareParts = [];
+        for (const w of shareLords) {
+          shareTotal += shareEach;
+          const lv = adjustLoyalty(w.id, LORD_LOYALTY_RULES.shareLootGain);
+          shareParts.push(`${w.name}${lv != null ? ` (loyalty ${lv}/100)` : ''}`);
+        }
+        if (shareTotal > 0) army.gold = Math.max(0, army.gold - shareTotal);
         addFood(FOOD_RULES.lootKind, food);
         addItem('relic', 1);
         if (p.lootGood) addItem(p.lootGood, 2);
@@ -7270,6 +7798,7 @@ export function createCampaign(opts = {}) {
         const loot = `${gold} gold · ${food} food · 1 Golden Icon` + (p.lootGood ? ` · 2 ${ITEMS[p.lootGood].name}` : '');
         report = `You stormed ${p.name}! The walls are broken and the ${oldName} banner is down. Loot: ${gold} gold, ${food} food, 1 Golden Icon` +
           (p.lootGood ? `, 2 ${ITEMS[p.lootGood].name}` : '') + '.' +
+          (shareTotal > 0 ? ` You shared ${shareTotal} gold of the plunder with ${shareParts.join(' and ')}.` : '') +
           (prisoners ? ` ${prisoners} ${prisoners === 1 ? 'prisoner' : 'prisoners'} taken.` : '') +
           (c.dead + c.wounded > 0 ? ` You lost ${casText(c)}.` : ' You lost no one.') +
           (reliefNotes.length ? ` ${reliefNotes.join('; ')}.` : '');
@@ -7289,10 +7818,13 @@ export function createCampaign(opts = {}) {
         else rows.push({ label: 'Town', value: `${p.name} taken for the Grey` });
         if (reliefRows.length) rows.push({ label: 'Relief', value: reliefRows.join(' · ') });
         if (myAidRows.length) rows.push({ label: 'Your allies', value: myAidRows.join(' · ') });
+        if (shareTotal > 0) rows.push({ label: 'Loyalty', value: `${shareTotal} gold shared · ${shareParts.join(' · ')}` });
         rows.push({ label: 'Loot', value: loot });
         if (prisoners) rows.push({ label: 'Prisoners', value: `${prisoners} ${prisoners === 1 ? 'man' : 'men'} · sell them in one of your towns` });
         if (done.length) rows.push({ label: 'Rewards', value: done.join(' ') });
         rows.push(xp);
+        const compXp = companionBattleXp(enemySlain);
+        if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
       } else {
         // Driven back from the walls: the garrison keeps the castle.
         const c = applyCasualties(retreat ? 0.1 : 0.2);
@@ -7388,6 +7920,8 @@ export function createCampaign(opts = {}) {
           rows.push(xp);
           sfxc('coin');
         }
+        const compXp = companionBattleXp(round >= rounds ? enemySlain + 4 : Math.max(2, enemySlain));
+        if (compXp.length) rows.push({ label: 'Companions', value: compXp.join(' · ') });
         if (p) atTown = p;
       } else {
         tournament = null;
@@ -7435,25 +7969,32 @@ export function createCampaign(opts = {}) {
       return false;
     }
     if (siegeOp && siegeOp.placeId === p.id) return false;
-    siegeOp = { placeId: p.id, method, daysLeft: M.days, totalDays: M.days };
+    const cut = companionSiegeCut(M.days);
+    const days = Math.max(COMPANION_RULES.engineerMinDays, M.days - cut);
+    siegeOp = { placeId: p.id, method, daysLeft: days, totalDays: days };
     // War parties of the castle's kingdom ride to defend it.
     for (const ep of enemyParties) {
       if (!ep.alive || ep.faction !== p.owner || ep.state === 'siege') continue;
       if (ep.aidId && ep.aidId !== p.id) continue;
       if (Math.hypot(ep.x - p.x, ep.z - p.z) <= CAPITAL_AID_RANGE) ep.aidId = p.id;
     }
-    // Your own lords close by ride to join your siege.
+    // Your own lords close by ride to join your siege. A sullen lord stays home.
     const joining = [];
+    const staying = [];
     for (const ap of allyParties) {
       if (!ap.alive || ap.aidId) continue;
       if (Math.hypot(ap.x - p.x, ap.z - p.z) <= CAPITAL_AID_RANGE) {
+        if (loyaltyOf(ap.id) < LORD_LOYALTY_RULES.lowLoyalty) { staying.push(ap.name); continue; }
         ap.siegeAidId = p.id;
         ap.order = null;
         joining.push(ap.name);
       }
     }
-    const msg = `Your men begin building a ${M.name} at ${p.name}. It will be ready in ${M.days} ${M.days === 1 ? 'day' : 'days'}.` +
+    const eng = companionTalentId('engineer');
+    const msg = `Your men begin building a ${M.name} at ${p.name}. It will be ready in ${days} ${days === 1 ? 'day' : 'days'}.` +
+      (cut > 0 && eng ? ` ${COMPANIONS[eng].name} saves ${cut} ${cut === 1 ? 'day' : 'days'} on the work.` : '') +
       (joining.length ? ` ${joining.join(' and ')} ride${joining.length === 1 ? 's' : ''} to join your siege.` : '') +
+      (staying.length ? ` ${staying.join(' and ')} ${staying.length === 1 ? 'stays' : 'stay'} home: loyalty is too low.` : '') +
       (p.owner ? ` ${(FACTIONS[p.owner] || fallbackFaction).short} war parties ride to defend the castle.` : '');
     sfxc('bell');
     townSay(msg);
@@ -7599,7 +8140,8 @@ export function createCampaign(opts = {}) {
     const ap = allyParties.find((a) => a.id === lordId);
     if (!p || p.owner !== PLAYER_FACTION || !ap) return false;
     p.lord = lordId;
-    const msg = `${p.name} is granted to ${ap.name}. It is his to tax and care for.`;
+    const lv = adjustLoyalty(lordId, LORD_LOYALTY_RULES.grantGain);
+    const msg = `${p.name} is granted to ${ap.name}. It is his to tax and care for.${lv != null ? ` His loyalty rises to ${lv}/100.` : ''}`;
     sfxc('good');
     if (openPanelFor === p) townSay(msg);
     else showToast(msg);
@@ -7613,7 +8155,14 @@ export function createCampaign(opts = {}) {
     if (!p || !p.lord || p.owner !== PLAYER_FACTION) return false;
     const old = lordOf(p);
     p.lord = null;
-    const msg = `${p.name} is taken back into your own hands${old ? ` from ${old.name}` : ''}.`;
+    const lv = old ? adjustLoyalty(old.id, -LORD_LOYALTY_RULES.revokeLoss) : null;
+    let msg = `${p.name} is taken back into your own hands${old ? ` from ${old.name}` : ''}.`;
+    if (lv != null) {
+      msg += ` His loyalty falls to ${lv}/100`;
+      msg += lv <= LORD_LOYALTY_RULES.leaveAt ? ' — he will leave your service unless you win him back.'
+        : lv < LORD_LOYALTY_RULES.lowLoyalty ? ' — he is sullen and will take no risks on his own.'
+          : lv < LORD_LOYALTY_RULES.start ? ' — he is cool toward you.' : '.';
+    }
     sfxc('click');
     if (openPanelFor === p) townSay(msg);
     else showToast(msg);
@@ -7814,6 +8363,11 @@ export function createCampaign(opts = {}) {
       }
       parts.push(`Your ${mills.length === 1 ? 'mill' : 'mills'} at ${mills.map((p) => p.name).join(', ')} ${mills.length === 1 ? 'sends' : 'send'} ${mills.length * PROJECT_RULES.mill.grainPerDay} grain to your party.`);
     }
+    // 3e. Companions come back from carrying letters by hand; lords weigh their loyalty.
+    const compDayNotes = updateCompanionsDay();
+    if (compDayNotes.length) parts.push(compDayNotes.join(' '));
+    const lordDayNotes = updateLordLoyalty();
+    if (lordDayNotes.length) parts.push(lordDayNotes.join(' '));
     driftGoodPrices();
     // 4. Food: each kind you carry ages and may spoil; then the troops eat the kind that
     // spoils soonest first.
@@ -8243,6 +8797,8 @@ export function createCampaign(opts = {}) {
       renderCourierPanel();
     } else if (act === 'send') {
       doSendLetter(btn.dataset.to, btn.dataset.topic);
+    } else if (act === 'send-comp') {
+      doSendLetter(btn.dataset.to, btn.dataset.topic, btn.dataset.comp);
     } else if (act === 'accept' || act === 'decline' || act === 'reply-lady' || act === 'dismiss') {
       doAnswerLetter(Number(btn.dataset.id), act);
     }
@@ -8299,15 +8855,18 @@ export function createCampaign(opts = {}) {
     else if (act === 'talk') openTalk(btn.dataset.char, btn.dataset.ctx || 'court');
     else if (act === 'grant-village') doGrantVillage(openPanelFor.id, btn.dataset.lord);
     else if (act === 'revoke-village') doRevokeVillage(openPanelFor.id);
+    else if (act === 'hire-companion') doHireCompanion(btn.dataset.comp);
+    else if (act === 'turn-lord') doTurnLord(btn.dataset.lord);
     else if (act === 'station') doStation(btn.dataset.troop);
     else if (act === 'withdraw') doWithdraw(btn.dataset.troop);
     else if (act === 'accept') doAcceptContract(btn.dataset.contract);
     else if (act === 'deliver') doDeliverContract(btn.dataset.contract);
   });
   $ordersActions.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-order], button[data-place], button[data-party]');
+    const btn = e.target.closest('button[data-order], button[data-place], button[data-party], button[data-gift]');
     if (!btn || btn.disabled || !ordersFor) return;
-    if (btn.dataset.order === 'hunt') setAllyOrder(ordersFor.id, null);
+    if (btn.dataset.gift) doLordGift(ordersFor.id);
+    else if (btn.dataset.order === 'hunt') setAllyOrder(ordersFor.id, null);
     else if (btn.dataset.party) setAllyOrder(ordersFor.id, null, btn.dataset.party);
     else if (btn.dataset.place) setAllyOrder(ordersFor.id, btn.dataset.place);
   });
@@ -8317,6 +8876,7 @@ export function createCampaign(opts = {}) {
     if (!btn || btn.disabled) return;
     if (btn.dataset.act === 'equip') equipItem(btn.dataset.item);
     else if (btn.dataset.act === 'skill') spendSkill(btn.dataset.skill);
+    else if (btn.dataset.act === 'comp-talk') talkCompanion(btn.dataset.comp);
   });
   $defeatBtn.addEventListener('click', () => {
     if (opts.onNewCampaign) opts.onNewCampaign();
@@ -8507,6 +9067,15 @@ export function createCampaign(opts = {}) {
         loadout: getBattleLoadout(),
         skills: { level: skills.level, xp: skills.xp, next: xpForNext(), points: skills.points, ranks: { ...skills.ranks } },
       },
+      companions: hiredCompanions().map((id) => ({
+        id, name: COMPANIONS[id].name, talent: COMPANIONS[id].talent, talentName: COMPANIONS[id].talentName,
+        level: companions[id].level, xp: companions[id].xp, next: companionXpNext(companions[id].level),
+        present: companionPresent(id), awayTo: companions[id].awayTo || null, awayUntilDay: companions[id].awayUntilDay || 0,
+      })),
+      companionPool: Object.keys(COMPANIONS).map((id) => ({
+        id, name: COMPANIONS[id].name, talent: COMPANIONS[id].talent, talentName: COMPANIONS[id].talentName,
+        cost: COMPANIONS[id].cost, hired: !!companions[id],
+      })),
       partyOpen,
       winOpen,
       defeatOpen,
@@ -8609,12 +9178,17 @@ export function createCampaign(opts = {}) {
         rivalId: ep.rivalId || null,
         captive: army.captiveLords.includes(ep.id),
         imprisoned: isImprisoned(ep.id),
+        turned: !!ep.turned,
+        traitor: !!ep.traitor,
       })),
       allies: allyParties.map((ap) => ({
         id: ap.id,
         name: ap.name,
         role: ap.role,
         faction: ap.faction,
+        loyalty: loyaltyOf(ap.id),
+        loyaltyLabel: loyaltyLabel(loyaltyOf(ap.id)),
+        turned: !!ap.turned,
         x: +ap.x.toFixed(2),
         z: +ap.z.toFixed(2),
         alive: ap.alive,
@@ -8737,6 +9311,31 @@ export function createCampaign(opts = {}) {
     },
     grantVillage: doGrantVillage,
     revokeVillage: doRevokeVillage,
+    hireCompanion: doHireCompanion,
+    talkCompanion,
+    lordGift: doLordGift,
+    turnLord: doTurnLord,
+    // Test helper: change a hired companion's level, XP or away state.
+    setCompanion: (id, patch) => {
+      const c = companions[id];
+      if (!c || !patch) return null;
+      if (typeof patch.level === 'number') c.level = clamp(Math.floor(patch.level), 1, COMPANION_RULES.maxLevel);
+      if (typeof patch.xp === 'number') c.xp = Math.max(0, Math.floor(patch.xp));
+      if (typeof patch.awayUntilDay === 'number') c.awayUntilDay = Math.max(0, Math.floor(patch.awayUntilDay));
+      if (typeof patch.awayTo === 'string') c.awayTo = patch.awayTo;
+      refreshPanels();
+      save();
+      return { ...c };
+    },
+    // Test helper: set a lord's loyalty.
+    setLoyalty: (id, value) => {
+      const L = lordLoyalty[id];
+      if (!L) return null;
+      L.value = clamp(Math.floor(value), LORD_LOYALTY_RULES.min, LORD_LOYALTY_RULES.max);
+      refreshPanels();
+      save();
+      return L.value;
+    },
     train: doTrain,
     promote: doPromote,
     kingRaid: (faction, villageId = null) => kingBreaksPeace(faction, villageId),

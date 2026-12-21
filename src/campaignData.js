@@ -488,6 +488,91 @@ export const FIEF_RULES = {
   troopsCap: 12, // most extra soldiers each village can give his party
 };
 
+// Companions who ride in your party. Hire them in a town you own. Each has one talent that
+// helps you while he or she rides with you and is not away carrying a letter. They gain
+// levels from won battles and from carrying your letters by hand, and each level makes
+// the talent stronger.
+export const COMPANION_RULES = {
+  maxLevel: 5,
+  xpBase: 25, // XP needed for the first level
+  xpStep: 20, // extra XP needed for each level after the first
+  xpBattleBase: 10, // XP a companion gains for a won battle
+  xpBattlePerFoe: 0.5, // extra XP for each enemy slain in the fight
+  xpBattleMax: 26, // most XP one battle can give a companion
+  xpLetter: 12, // XP for carrying one of your letters by hand
+  surgeonShare: 0.04, // extra share of fallen men saved from death per level
+  surgeonCap: 0.9, // most of the fallen any surgeon can save
+  scoutSight: 14, // farther you spot enemy war parties per level
+  engineerDays: 1, // siege build days cut at level 1, and one more every 2 levels after
+  engineerMinDays: 1, // a siege engine always takes at least this many days
+  traderBuy: 0.03, // goods cost this share less per level
+  traderSell: 0.04, // goods sell for this share more per level
+};
+
+export const COMPANIONS = {
+  mira: {
+    name: 'Mira Ashdown', talent: 'surgeon', talentName: 'Field Surgeon', cost: 60,
+    desc: 'A field surgeon from the Grey hills. She keeps her needles and salves close and rides to the fallen.',
+    lines: [
+      '‘Hold still, my king. A clean bandage and a night of rest save more men than any sword.’',
+      '‘I sewed six wounds after the last fight. Two of those men will ride again by morning.’',
+      '‘Every fallen man I can save is one more sword for the Grey. That is thanks enough for me.’',
+    ],
+  },
+  tam: {
+    name: 'Tam Rooke', talent: 'scout', talentName: 'Scout', cost: 45,
+    desc: 'A hunter who knows every ridge and deer path in the four kingdoms. He rides ahead and watches for war parties.',
+    lines: [
+      '‘There is a war party two hills east, my king. They have not seen us yet.’',
+      '‘Wet ground and a low sun show every track. I will find them before they find you.’',
+      '‘A good scout is never seen and always sees. I am still working on the first part.’',
+    ],
+  },
+  oswin: {
+    name: 'Oswin Cray', talent: 'engineer', talentName: 'Engineer', cost: 70,
+    desc: 'A builder of bridges, gates and siege engines. He cuts timber faster than most men can cut bread.',
+    lines: [
+      '‘Give me a day and twenty men with axes and I will bring down any gate you name.’',
+      '‘A siege is mostly waiting, my king. Let me shorten the wait.’',
+      '‘I built the bridge at Millbrook. It is still standing. The catapult will be better.’',
+    ],
+  },
+  sela: {
+    name: 'Sela Marr', talent: 'trader', talentName: 'Trader', cost: 55,
+    desc: 'A merchant’s daughter from Port Blackwater who can spot a poor price from across the market.',
+    lines: [
+      '‘Buy in the town that makes a thing, my king, and sell it where it is missed.’',
+      '‘A good bargain is not taking less than a thing is worth. It is paying less than the next town will.’',
+      '‘I talked a caravan master down by a third this morning. He thanked me for it, too.’',
+    ],
+  },
+};
+
+// Loyalty of your lords. A lord's loyalty runs from 0 to 100 and starts at 60. Gifts, new
+// villages and a fair share of loot raise it; taking back a fief angers him. A sullen lord
+// takes fewer risks on his own. One with no loyalty left leaves your service and rides for
+// a rival king. A captured rival captain can be offered a place in the Grey the same way:
+// he starts with low loyalty and must be won over like any other lord.
+export const LORD_LOYALTY_RULES = {
+  start: 60,
+  min: 0,
+  max: 100,
+  grantGain: 12, // loyalty a lord gains when a settlement is granted to him
+  revokeLoss: 25, // loyalty a lord loses when a fief is taken back
+  giftCost: 40,
+  giftGain: 8, // gift once a day per lord
+  shareLootShare: 0.15, // share of the storm loot each lord takes when he fights beside you
+  shareLootGain: 6, // loyalty a lord gains from his fair share of loot
+  driftUp: 1, // loyalty creeps back toward start each day while you do not wrong him
+  lowLoyalty: 30, // below this a lord takes fewer risks and stays home unless ordered
+  complaintBelow: 35,
+  complaintEvery: 5, // days between complaint letters from a sullen lord
+  leaveAt: 0, // at this loyalty a lord leaves for a rival king
+  turnCost: 120, // gold to offer a captured rival captain a place in the Grey
+  turnFavourLoss: 10, // favour lost with his old kingdom when he turns his cloak
+  turnStart: 40, // loyalty a turned captain starts with
+};
+
 // Trade between towns. Each trade good is cheap where it is made (its kingdom's home
 // good) and costs more far away. Every town also has its own daily price drift, so the
 // best place to buy and sell changes from day to day.
