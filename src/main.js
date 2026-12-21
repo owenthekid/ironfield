@@ -82,11 +82,24 @@ let kills = 0;
 let redCaptain = null;
 let redBroken = false;
 let redRouted = 0;
+let blueBroken = false;
+let blueRouted = 0;
+let blueRoutTold = false;
+let blueAllFleeTold = false;
 let moraleTimer = 0;
 let routTold = false;
 let allFleeTold = false;
 let announceTimer = 0;
 const MORALE_TICK = 1.8;
+// Morale: each side holds together while it has men. A side that has lost too many men
+// loses heart, breaks, and its soldiers start to run instead of fighting to the last one.
+const MORALE_RULES = {
+  breakAt: 40, // a side below this morale breaks and runs
+  power: 0.8, // how fast morale falls as a side loses men (higher = later break)
+  captainFall: 30, // morale the foe loses when its captain falls
+  playerDown: 12, // morale your side loses when you fall in a campaign battle
+  minBroken: 20, // morale shown while a side is broken
+};
 
 let camPos = new THREE.Vector3(0, 16, 62);
 let camYawOffset = 0;
@@ -162,7 +175,7 @@ const SQUAD_OF_KIND = { rider: 'riders', foot: 'foot', archer: 'archers' };
 const orders = {
   riders: { mode: 'line', anchor: new THREE.Vector3(), yaw: 0 },
   foot: { mode: 'line', anchor: new THREE.Vector3(), yaw: 0 },
-  archers: { mode: 'line', anchor: new THREE.Vector3(), yaw: 0 },
+  archers: { mode: 'line', anchor: new THREE.Vector3(), yaw: 0, fire: true },
 };
 let selectedSquad = 'all'; // 'all' | 'riders' | 'foot' | 'archers'
 
@@ -391,11 +404,11 @@ const ctx = {
     if (unit.team !== 'blue' || !unit.slot || !player || !player.alive) return null;
     const order = orders[SQUAD_OF_KIND[unit.originKind || unit.kind]];
     if (!order || order.mode === 'charge') return null;
-    const line = order.mode === 'line';
-    const yaw = line ? order.yaw : player.yaw;
-    const ax = line ? order.anchor.x : player.pos.x;
-    const az = line ? order.anchor.z : player.pos.z;
-    const lz = unit.slot.z + (line ? 0 : 4.5);
+    const inLine = order.mode === 'line' || order.mode === 'hold';
+    const yaw = inLine ? order.yaw : player.yaw;
+    const ax = inLine ? order.anchor.x : player.pos.x;
+    const az = inLine ? order.anchor.z : player.pos.z;
+    const lz = unit.slot.z + (inLine ? 0 : 4.5);
     const rx = -Math.cos(yaw);
     const rz = Math.sin(yaw);
     const bx = -Math.sin(yaw);
@@ -404,6 +417,8 @@ const ctx = {
       x: ax + rx * unit.slot.x + bx * lz,
       z: az + rz * unit.slot.x + bz * lz,
       yaw,
+      hold: order.mode === 'hold',
+      fire: order.fire !== false,
     };
   },
   onSwing(unit) {
@@ -1737,30 +1752,87 @@ function breakHost() {
   }
 }
 
+// How many soldiers of a side are still with the fight: on the field, in reserve, and for
+// your side the player while still standing.
+function teamStanding(team) {
+  if (team === 'blue') return blueStanding() + (player && player.alive ? 1 : 0);
+  return redStanding();
+}
+
+// Morale of a side, 0..100. It falls as the side loses men from its starting strength.
+// The foe loses heart when its captain falls, and your side when you fall.
+function teamMorale(team) {
+  const total = team === 'blue' ? blueTotal : redTotal;
+  if (!total) return 0;
+  const share = clamp(teamStanding(team) / total, 0, 1);
+  let m = 100 * Math.pow(share, MORALE_RULES.power);
+  if (team === 'red' && (redBroken || (redCaptain && !redCaptain.alive))) m -= MORALE_RULES.captainFall;
+  if (team === 'blue' && playerDown) m -= MORALE_RULES.playerDown;
+  if (team === 'blue' ? blueBroken : redBroken) m = Math.min(m, MORALE_RULES.minBroken);
+  return clamp(m, 0, 100);
+}
+
+// A side loses heart and breaks: its soldiers start to run on the next morale rolls.
+function breakSide(team) {
+  if (isTournamentBattle()) return false;
+  if (team === 'blue') {
+    if (blueBroken) return false;
+    blueBroken = true;
+    blueRouted = 0;
+    document.querySelector('.team-blue').classList.add('broken');
+    pushFeed(`${OWN_NAME}: the line breaks!`, 'warn');
+    if (!playerDown) announce('The Line Breaks');
+    sfx.rout();
+    return true;
+  }
+  if (redBroken) return false;
+  redBroken = true;
+  redRouted = 0;
+  moraleTimer = MORALE_TICK;
+  document.querySelector('.team-red').classList.add('broken');
+  $('red-name').textContent = `${foeName} Broken`;
+  pushFeed(`${foeName}: formation broken!`, 'warn');
+  announce(redCaptain && redCaptain.alive ? `${foeName} Breaks` : `${capName} Has Fallen`);
+  sfx.rout();
+  return true;
+}
+
 function moraleRoll() {
   moraleTimer = MORALE_TICK;
-  const share = redShare();
-  const p = 0.025 + 0.6 * Math.pow(1 - share, 1.6);
-  let broke = 0;
-  let left = 0;
-  for (const u of units) {
-    if (!u.alive || u.team !== 'red') continue;
-    left += 1;
-    if (u.fleeing) continue;
-    if (Math.random() < p && u.startFlee(ctx)) broke += 1;
-  }
-  if (broke > 0) {
-    redRouted += broke;
-    if (!routTold) {
-      routTold = true;
-      pushFeed(`${foeName}: soldiers are fleeing!`, 'warn');
+  if (isTournamentBattle()) return;
+  // A side that has lost too many men loses heart even if its captain still lives.
+  if (!blueBroken && teamMorale('blue') <= MORALE_RULES.breakAt) breakSide('blue');
+  if (!redBroken && teamMorale('red') <= MORALE_RULES.breakAt) breakSide('red');
+  for (const team of ['blue', 'red']) {
+    const broken = team === 'blue' ? blueBroken : redBroken;
+    if (!broken) continue;
+    const total = team === 'blue' ? blueTotal : redTotal;
+    if (!total) continue;
+    const share = clamp(teamStanding(team) / total, 0, 1);
+    const p = 0.025 + 0.6 * Math.pow(1 - share, 1.6);
+    let broke = 0;
+    let left = 0;
+    for (const u of units) {
+      if (!u.alive || u.team !== team || u.isPlayer) continue;
+      left += 1;
+      if (u.fleeing) continue;
+      if (Math.random() < p && u.startFlee(ctx)) broke += 1;
     }
-  }
-  if (left > 0 && !allFleeTold) {
-    const holding = units.some((u) => u.alive && u.team === 'red' && !u.fleeing);
-    if (!holding) {
-      allFleeTold = true;
-      pushFeed(`${foeName} is routing!`, 'warn');
+    if (broke > 0) {
+      if (team === 'blue') {
+        blueRouted += broke;
+        if (!blueRoutTold) { blueRoutTold = true; pushFeed(`${OWN_NAME}: soldiers are fleeing!`, 'warn'); }
+      } else {
+        redRouted += broke;
+        if (!routTold) { routTold = true; pushFeed(`${foeName}: soldiers are fleeing!`, 'warn'); }
+      }
+    }
+    if (left > 0) {
+      const holding = units.some((u) => u.alive && u.team === team && !u.fleeing && !u.isPlayer);
+      if (!holding) {
+        if (team === 'blue' && !blueAllFleeTold) { blueAllFleeTold = true; pushFeed(`${OWN_NAME} is routing!`, 'warn'); }
+        if (team === 'red' && !allFleeTold) { allFleeTold = true; pushFeed(`${foeName} is routing!`, 'warn'); }
+      }
     }
   }
 }
@@ -2337,6 +2409,11 @@ function updateHud() {
   setText($('red-count'), 'rc', String(redAlive));
   setWidth($('blue-bar'), 'bb', (blueAlive / blueTotal) * 100);
   setWidth($('red-bar'), 'rb', (redAlive / redTotal) * 100);
+  // Morale bar for each side: it falls as men are lost, and a broken side runs.
+  if (!isTournamentBattle()) {
+    setWidth($('blue-morale'), 'bm', teamMorale('blue'));
+    setWidth($('red-morale'), 'rm', teamMorale('red'));
+  }
   setText($('clock'), 'clk', formatTime(gameTime));
   setText($('kills'), 'kills', String(kills));
   setText($('hp-num'), 'hp', String(Math.max(0, Math.ceil(player.hp))));
@@ -2432,6 +2509,10 @@ function updateCommandUI() {
   }
   for (const btn of cmdButtons) {
     const cmd = btn.dataset.cmd;
+    if (cmd === 'fire') {
+      btn.classList.toggle('active', orders.archers.fire !== false);
+      continue;
+    }
     const active = selectedSquad === 'all'
       ? SQUADS.every((s) => orders[s].mode === cmd)
       : orders[selectedSquad].mode === cmd;
@@ -2463,14 +2544,26 @@ function lineHere() {
 
 function issueCommand(cmd, squad = selectedSquad) {
   if (state !== 'playing' || !player || !player.alive) return;
-  if (cmd !== 'charge' && cmd !== 'follow' && cmd !== 'line') return;
+  if (cmd !== 'charge' && cmd !== 'follow' && cmd !== 'line' && cmd !== 'hold' && cmd !== 'fire') return;
   if (squad !== 'all' && !orders[squad]) return;
+  // Fire at will is a switch for your archers: on, they shoot on their own; off, they hold
+  // their arrows until you turn it back on and fight with the dagger if a foe gets close.
+  if (cmd === 'fire') {
+    orders.archers.fire = orders.archers.fire === false;
+    updateCommandUI();
+    pushFeed(orders.archers.fire ? 'Archers: fire at will!' : 'Archers: hold your arrows!', 'good');
+    sfx.order();
+    return;
+  }
   const targets = squad === 'all' ? SQUADS : [squad];
-  const point = cmd === 'line' ? lineHere() : null;
+  const point = cmd === 'line' || cmd === 'hold' ? lineHere() : null;
   for (const s of targets) {
     const o = orders[s];
+    const prev = o.mode;
     o.mode = cmd;
-    if (point) {
+    // Line up forms on the player. Hold keeps a squad that already stands in line or on
+    // hold where it is; a squad that was charging or following forms up on the player first.
+    if (cmd === 'line' || (cmd === 'hold' && prev !== 'line' && prev !== 'hold')) {
       o.yaw = player.yaw;
       // One squad lines its own front rank on the point. All squads share the battle line,
       // so the archers and riders stand behind the foot.
@@ -2487,7 +2580,7 @@ function issueCommand(cmd, squad = selectedSquad) {
   }
   updateCommandUI();
   const who = squad === 'all' ? OWN_NAME : SQUAD_NAMES[squad];
-  const label = cmd === 'charge' ? 'Charge!' : cmd === 'follow' ? 'Follow me!' : 'Line up here!';
+  const label = cmd === 'charge' ? 'Charge!' : cmd === 'follow' ? 'Follow me!' : cmd === 'hold' ? 'Hold fast!' : 'Line up here!';
   pushFeed(`${who}: ${label}`, 'good');
   sfx.order();
 }
@@ -2508,7 +2601,7 @@ function shiftLine(dir, squad = selectedSquad) {
     let ax;
     let az;
     let yaw;
-    if (o.mode === 'line') {
+    if (o.mode === 'line' || o.mode === 'hold') {
       ax = o.anchor.x;
       az = o.anchor.z;
       yaw = o.yaw;
@@ -2723,12 +2816,17 @@ function resetRoundState() {
   $('siege-note').classList.toggle('hidden', !siegeInfo);
   redBroken = false;
   redRouted = 0;
+  blueBroken = false;
+  blueRouted = 0;
+  blueRoutTold = false;
+  blueAllFleeTold = false;
   moraleTimer = 0;
   routTold = false;
   allFleeTold = false;
   window.clearTimeout(announceTimer);
   $('banner').classList.remove('show');
   document.querySelector('.team-red').classList.remove('broken');
+  document.querySelector('.team-blue').classList.remove('broken');
   $('red-name').textContent = foeName;
   $('cap-row').classList.remove('dead');
   $('cap-row').style.display = isTournamentBattle() ? 'none' : '';
@@ -2739,6 +2837,7 @@ function resetRoundState() {
     orders[s].mode = 'line';
     orders[s].anchor.set(layout.blue.x, 0, layout.blue.z);
     orders[s].yaw = layout.blue.yaw;
+    if (s === 'archers') orders[s].fire = true;
   }
   markerGroup.visible = false;
   updateCommandUI();
@@ -3038,7 +3137,7 @@ function resumeGame() {
 // ------------------------------------------------------------ Loop steps
 // One step of the fight itself: orders, movement, blows, arrows and morale.
 function stepBattle(dt) {
-  if (redBroken) {
+  if (!isTournamentBattle()) {
     moraleTimer -= dt;
     if (moraleTimer <= 0) moraleRoll();
   }
@@ -3362,6 +3461,8 @@ window.addEventListener('keydown', (e) => {
     if (k === 'Digit1' || k === 'Numpad1') issueCommand('charge');
     else if (k === 'Digit2' || k === 'Numpad2') issueCommand('follow');
     else if (k === 'Digit3' || k === 'Numpad3') issueCommand('line');
+    else if (k === 'KeyH') issueCommand('hold');
+    else if (k === 'KeyF') issueCommand('fire');
     else if (k === 'Digit4' || k === 'Numpad4') selectSquad('all');
     else if (k === 'Digit5' || k === 'Numpad5') selectSquad('riders');
     else if (k === 'Digit6' || k === 'Numpad6') selectSquad('foot');
@@ -3642,6 +3743,13 @@ window.__ironfield = {
   },
   get brokenCount() {
     return redRouted;
+  },
+  get morale() {
+    return {
+      blue: Math.round(teamMorale('blue')), red: Math.round(teamMorale('red')),
+      breakAt: MORALE_RULES.breakAt, blueBroken, redBroken, blueRouted, redRouted,
+      fireAtWill: orders.archers.fire !== false,
+    };
   },
   get fleeing() {
     return units.filter((u) => u.alive && u.fleeing).length;
@@ -3938,6 +4046,12 @@ window.__ironfield = {
   },
   campaignTurnLord(id) {
     return campaign ? campaign.turnLord(id) : false;
+  },
+  campaignExecuteLord(id) {
+    return campaign ? campaign.executeLord(id) : false;
+  },
+  campaignSmallEvent(kind = null) {
+    return campaign ? campaign.smallEvent(kind) : null;
   },
   campaignTrain(kind) {
     return campaign ? campaign.train(kind) : false;

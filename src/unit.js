@@ -409,9 +409,11 @@ export class Unit {
 
     if (this.isArcher) {
       // Archers shoot from their place in the line, or fight if an enemy gets close.
+      // With fire at will switched off, they hold their arrows and only use the dagger.
       const atSlot = distSlot <= 6;
       const blockedShot = !!(t && ctx.shootBlocked && ctx.shootBlocked(this, t));
-      const canShoot = t && !blockedShot && (atSlot ? distT < this.stats.range : distT < 7.5);
+      const mayShoot = order.fire !== false;
+      const canShoot = t && mayShoot && !blockedShot && (atSlot ? distT < this.stats.range : distT < 7.5);
       if (canShoot) {
         this.speed = 0;
         this.moveSpeed = 0;
@@ -432,8 +434,21 @@ export class Unit {
         }
         return;
       }
-    } else if (t && distT < (this.isMounted ? 10 : 7.5)) {
+      if (t && distT < 2.3 && !t.onWall) {
+        // Too close to shoot, or holding fire: fight with the dagger.
+        this.speed = 0;
+        this.moveSpeed = 0;
+        const dirYaw = Math.atan2(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+        this.yaw += clamp(wrapAngle(dirYaw - this.yaw), -8 * dt, 8 * dt);
+        if (this.attackT < 0 && this.attackCooldown <= 0) {
+          this.startAttack('melee');
+          ctx.onSwing(this);
+        }
+        return;
+      }
+    } else if (t && (order.hold ? (distSlot < 7 && distT < 5) : distT < (this.isMounted ? 10 : 7.5))) {
       // An enemy is close to the line: break off and fight, but stay near the slot.
+      // A squad on hold only fights foes that come close to its place.
       if (this.isMounted) this.updateRiderCharge(dt, ctx, t);
       else this.updateFootCharge(dt, ctx, t);
       return;

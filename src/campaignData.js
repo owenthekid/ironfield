@@ -573,6 +573,31 @@ export const LORD_LOYALTY_RULES = {
   turnStart: 40, // loyalty a turned captain starts with
 };
 
+// Public execution. A captured rival leader can be put to death before the crowd in one
+// of your towns instead of being ransomed or locked up. Your own lords are shaken by it,
+// and the leader's kingdom and its allies will not forgive you.
+export const EXECUTION_RULES = {
+  loyaltyLoss: 50, // loyalty lost by each of your lords
+  relationLoss: 50, // favour lost with the executed leader's kingdom
+  allyRelationLoss: 25, // favour lost with each kingdom allied to that kingdom
+};
+
+// Small events on the map. Between the wars a little happens each day: a village fire, a
+// good harvest, a letter from a lady, a lord asking for help against raiders, or a
+// captured merchant who pays for his freedom.
+export const SMALL_EVENT_RULES = {
+  chance: 0.3, // chance each day that one small event happens
+  firstDay: 2, // no small events before this day
+  cooldownDays: 2, // days after one event before another can happen
+  harvestGrain: 3, // Grain sent by a good harvest
+  merchantGoldMin: 25,
+  merchantGoldMax: 50, // gold a captured merchant pays for his freedom
+  aidDays: 3, // days a lord waits for help against raiders
+  aidReward: 70, // gold he pays for breaking a raider war band
+  aidLoyaltyGain: 6, // loyalty he gains when you answer his call
+  aidFailLoyaltyLoss: 5, // loyalty he loses when the raiders are not stopped in time
+};
+
 // Trade between towns. Each trade good is cheap where it is made (its kingdom's home
 // good) and costs more far away. Every town also has its own daily price drift, so the
 // best place to buy and sell changes from day to day.

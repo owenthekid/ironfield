@@ -14,7 +14,7 @@ import {
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
-  COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES,
+  COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -954,6 +954,7 @@ export function createCampaign(opts = {}) {
       z: spot.z,
       yaw: 0,
       alive: true,
+      executed: false,
       state: isAlly ? 'march' : 'muster',
       readyDay: isAlly ? 1 : (isLord ? LORD_MUSTER_DAYS : (def.role === 'captain' ? 2 : 1)),
       respawnDay: 0,
@@ -1155,6 +1156,8 @@ export function createCampaign(opts = {}) {
   let lastReport = '';
   let pendingReport = '';
   let townMsg = '';
+  let lastSmallEventDay = 0; // day the last small event on the map happened
+  let aidCall = null; // a lord's call for help against raiders: { lordId, lordName, placeId, untilDay, reward }
   const army = {
     gold: START.gold,
     // Food on hand by kind (see FOODS) and the day-clock of how long each kind has been
@@ -2290,6 +2293,7 @@ export function createCampaign(opts = {}) {
       ep.z = spot.z;
       ep.yaw = 0;
       ep.alive = true;
+      ep.executed = false;
       ep.state = ep.ally ? 'march' : 'muster';
       ep.readyDay = ep.ally ? 1 : (isLord ? LORD_MUSTER_DAYS : (ep.role === 'captain' ? 2 : 1));
       ep.respawnDay = 0;
@@ -2483,7 +2487,7 @@ export function createCampaign(opts = {}) {
           id: ep.id, x: ep.x, z: ep.z, yaw: ep.yaw, alive: ep.alive, state: ep.state,
           respawnDay: ep.respawnDay, readyDay: ep.readyDay, siegeDaysLeft: ep.siegeDaysLeft,
           targetId: ep.targetId, lastRaidId: ep.lastRaidId, aidId: ep.aidId || null, troops: { ...ep.troops },
-          turned: !!ep.turned, traitor: ep.traitorDef ? { ...ep.traitorDef, troops: { ...ep.traitorDef.troops } } : null,
+          turned: !!ep.turned, executed: !!ep.executed, traitor: ep.traitorDef ? { ...ep.traitorDef, troops: { ...ep.traitorDef.troops } } : null,
         })),
         allies: allyParties.map((ap) => ({
           id: ap.id, x: ap.x, z: ap.z, yaw: ap.yaw, alive: ap.alive, state: ap.state,
@@ -2505,6 +2509,7 @@ export function createCampaign(opts = {}) {
         caravans: caravans.map((c) => ({ id: c.id, x: c.x, z: c.z, yaw: c.yaw, destId: c.destId, wait: c.wait, escort: c.escort, escortReward: c.escortReward, goods: { ...c.goods }, gold: c.gold, alive: c.alive })),
         talkGreetDays: { ...talkGreetDays },
         siege: siegeOp ? { ...siegeOp } : null,
+        smallEvents: { lastDay: lastSmallEventDay, aidCall: aidCall ? { ...aidCall } : null },
         questsDone: [...questsDone],
         lastReport,
         winShown,
@@ -2808,6 +2813,16 @@ export function createCampaign(opts = {}) {
         syncEnemyVisual(ep);
         continue;
       }
+      ep.executed = !!se.executed;
+      if (ep.executed) {
+        ep.alive = false;
+        ep.state = 'gone';
+        ep.siegeDaysLeft = 0;
+        ep.targetId = null;
+        ep.aidId = null;
+        syncEnemyVisual(ep);
+        continue;
+      }
       ep.x = clamp(se.x * coordScale, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
       ep.z = clamp(se.z * coordScale, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
       ep.yaw = se.yaw || 0;
@@ -2867,6 +2882,23 @@ export function createCampaign(opts = {}) {
           guests: Array.isArray(se.guests) ? se.guests.filter((id) => LETTER_CHARACTERS[id]) : rivalEventGuests(f, se.kind === 'feast' ? 'feast' : 'tournament'),
         };
         if (!rivalEvents[f].guests.length && rivalEvents[f].kind === 'feast') rivalEvents[f].guests = rivalEventGuests(f, 'feast');
+      }
+    }
+    // Small events on the map and a lord's call for help. Older saves have none.
+    lastSmallEventDay = 0;
+    aidCall = null;
+    if (data.smallEvents && typeof data.smallEvents === 'object') {
+      lastSmallEventDay = Math.max(0, Math.floor(data.smallEvents.lastDay || 0));
+      const ac = data.smallEvents.aidCall;
+      const acPlace = ac && ac.placeId ? byId.get(ac.placeId) : null;
+      if (ac && typeof ac === 'object' && acPlace && acPlace.kind === 'village' && typeof ac.lordId === 'string') {
+        aidCall = {
+          lordId: ac.lordId,
+          lordName: String(ac.lordName || 'Your lord'),
+          placeId: acPlace.id,
+          untilDay: Math.max(1, Math.floor(ac.untilDay || day)),
+          reward: Math.max(0, Math.floor(ac.reward != null ? ac.reward : SMALL_EVENT_RULES.aidReward)),
+        };
       }
     }
     // Merchant caravans. Older saves start them fresh at their home capitals.
@@ -2960,6 +2992,8 @@ export function createCampaign(opts = {}) {
     talk.open = false;
     for (const k of Object.keys(talkGreetDays)) delete talkGreetDays[k];
     siegeOp = null;
+    lastSmallEventDay = 0;
+    aidCall = null;
     for (const p of places) p.lord = null;
     contracts.active = [];
     contracts.seq = 0;
@@ -3408,6 +3442,7 @@ export function createCampaign(opts = {}) {
   function updateEnemyParties(dt) {
     for (const ep of enemyParties) {
       ep.speedNow = 0;
+      if (ep.executed) continue;
       if (!ep.alive) {
         if (day >= ep.respawnDay && !isImprisoned(ep.id)) {
           const home = factionHome(ep.faction);
@@ -4484,11 +4519,15 @@ export function createCampaign(opts = {}) {
           if (canJail) row += `<button class="act-btn" type="button" data-act="imprison" data-lord="${id}">Imprison ${captiveName(ep)} <em>in the dungeon</em></button>`;
           row += `<button class="act-btn" type="button" data-act="ransom-lord" data-lord="${id}">Ransom ${captiveName(ep)} <em>${ransomFor(id)} gold</em></button>`;
           if (canTurn(ep)) row += `<button class="act-btn war" type="button" data-act="turn-lord" data-lord="${id}"${army.gold < LORD_LOYALTY_RULES.turnCost ? ' disabled' : ''}>Offer ${captiveName(ep)} a place in the Grey <em>${LORD_LOYALTY_RULES.turnCost} gold</em></button>`;
+          row += `<button class="act-btn war" type="button" data-act="execute-lord" data-lord="${id}">Execute ${captiveName(ep)} <em>public · loyalty −${EXECUTION_RULES.loyaltyLoss}</em></button>`;
         }
         row += '</div>';
         html += row;
         if (army.captiveLords.some((id) => { const e = enemyParties.find((q) => q.id === id); return e && canTurn(e); })) {
           html += `<div class="town-note">A captured captain can be offered a place in the Grey. He then rides as your lord, with his own loyalty to earn. His old kingdom will not forgive it.</div>`;
+        }
+        if (army.captiveLords.some((id) => enemyParties.some((q) => q.id === id))) {
+          html += `<div class="town-note">You may also execute a captive leader in public instead of ransoming or imprisoning him. He is gone for good, your lords lose ${EXECUTION_RULES.loyaltyLoss} loyalty, and his kingdom and its allies lose much favour with you.</div>`;
         }
       }
       if (canJail && jail.length) {
@@ -4498,11 +4537,12 @@ export function createCampaign(opts = {}) {
           if (!ep) continue;
           drow += `<span class="contract-item"><span class="contract-text">${captiveName(ep)} <em>${ep.role === 'lord' ? 'lord' : 'captain'} of ${ep.factionDef.short}</em></span>` +
             (ep.role === 'captain' && !ep.turned ? `<button class="act-btn" type="button" data-act="turn-lord" data-lord="${id}"${army.gold < LORD_LOYALTY_RULES.turnCost ? ' disabled' : ''}>Turn <em>${LORD_LOYALTY_RULES.turnCost} gold</em></button>` : '') +
-            `<button class="act-btn" type="button" data-act="ransom-lord" data-lord="${id}">Ransom <em>${ransomFor(id)} gold</em></button></span>`;
+            `<button class="act-btn" type="button" data-act="ransom-lord" data-lord="${id}">Ransom <em>${ransomFor(id)} gold</em></button>` +
+            `<button class="act-btn war" type="button" data-act="execute-lord" data-lord="${id}">Execute <em>public</em></button></span>`;
         }
         drow += '</div>';
         html += drow;
-        html += `<div class="town-note">Locked in ${p.name}'s dungeon. They do not escape, and their war parties stay away while you hold ${p.name}. You may still ransom them for gold, or offer a captain a place in the Grey.</div>`;
+        html += `<div class="town-note">Locked in ${p.name}'s dungeon. They do not escape, and their war parties stay away while you hold ${p.name}. You may still ransom them for gold, offer a captain a place in the Grey, or execute them in public.</div>`;
       }
       // Town contracts: work posted on this town's board, and goods to hand in here.
       if (p.kind === 'town') {
@@ -4966,6 +5006,72 @@ export function createCampaign(opts = {}) {
     townSay(`${captiveName(ep)} is locked in the dungeon of ${p.name}. He will not escape.${note}`);
     sfxc('click');
     save();
+    return true;
+  }
+
+  // Execute a captive rival leader in public before the crowd. He is gone for good: his
+  // war band never rides again. Your lords are shaken (loyalty loss), and his kingdom and
+  // its allies lose much favour with you.
+  function doExecuteLord(id) {
+    const p = openPanelFor;
+    const ep = enemyParties.find((e) => e.id === id);
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || !ep || ep.executed || ep.turned) return false;
+    const inParty = army.captiveLords.includes(id);
+    const inDungeon = dungeonOf(p).includes(id);
+    if (!inParty && !inDungeon) return false;
+    const R = EXECUTION_RULES;
+    const F = FACTIONS[ep.faction] || fallbackFaction;
+    const name = captiveName(ep);
+    army.captiveLords = army.captiveLords.filter((x) => x !== id);
+    for (const q of places) if (dungeonOf(q).includes(id)) q.dungeon = dungeonOf(q).filter((x) => x !== id);
+    ep.executed = true;
+    ep.alive = false;
+    ep.state = 'gone';
+    ep.siegeDaysLeft = 0;
+    ep.targetId = null;
+    ep.aidId = null;
+    ep.order = null;
+    ep.troops = { ...ep.defTroops };
+    syncEnemyVisual(ep);
+    // Contracts and lord orders to hunt him lapse: he will not ride again.
+    contracts.active = contracts.active.filter((c) => !(c.type === 'bounty' && c.targetId === id));
+    for (const q of places) {
+      if (q.offers && q.offers.length) q.offers = q.offers.filter((c) => !(c.type === 'bounty' && c.targetId === id));
+    }
+    for (const ap of allyParties) {
+      if (ap.order && ap.order.type === 'attack' && ap.order.partyId === id) ap.order = null;
+    }
+    const lordBits = [];
+    for (const ap of [...allyParties]) {
+      const L = lordLoyalty[ap.id];
+      if (!L) continue;
+      const before = L.value;
+      const after = adjustLoyalty(ap.id, -R.loyaltyLoss);
+      lordBits.push(`${ap.name} ${before} → ${after}`);
+    }
+    let msg = `${name} is executed in public before the crowd in ${p.name}. `;
+    if (ep.faction !== PLAYER_FACTION && dip[ep.faction] && dip[ep.faction].status !== 'conquered') {
+      bumpRelation(ep.faction, -R.relationLoss);
+      msg += `Favour with ${F.short} falls to ${dip[ep.faction].relation}.`;
+    }
+    const allyBits = [];
+    for (const o of DIP_FACTIONS) {
+      if (o === ep.faction) continue;
+      const pair = rivalPair(ep.faction, o);
+      if (!pair || pair.status !== 'alliance') continue;
+      if (!dip[o] || dip[o].status === 'conquered') continue;
+      bumpRelation(o, -R.allyRelationLoss);
+      allyBits.push(`${FACTIONS[o].short} ${dip[o].relation}`);
+    }
+    if (allyBits.length) msg += ` The allies of ${F.short} condemn you: ${allyBits.join(', ')}.`;
+    if (lordBits.length) msg += ` Your lords are shaken: ${lordBits.join(', ')}.`;
+    msg = msg.trim();
+    townSay(msg);
+    showToast(msg);
+    sfxc('warn');
+    save();
+    refreshPanels();
+    updateLabelStates();
     return true;
   }
 
@@ -7420,15 +7526,17 @@ export function createCampaign(opts = {}) {
         }
         const done = ep ? noteProgress('bounty', ep.id, 'warband') : noteProgress(null, null, 'warband');
         const dipNote = ep ? bumpRelation(ep.faction, DIPLOMACY_RULES.warVictoryGain) : '';
+        const raiderAid = ep && ep.role === 'raider' ? noteRaiderAid() : null;
         const xp = xpRow(20 + enemySlain * 6);
         report = `You defeated ${foe}. Loot: ${gold} gold, ${food} food, ${goods} ${ITEMS[good].name}.` +
           (prisoners ? ` ${prisoners} ${prisoners === 1 ? 'prisoner' : 'prisoners'} taken.` : '') +
           (c.dead + c.wounded > 0 ? ` You lost ${casText(c)}.` : ' You lost no one.') + lordNote +
-          (done.length ? ` ${done.join(' ')}` : '') + dipNote;
+          (done.length ? ` ${done.join(' ')}` : '') + dipNote + (raiderAid ? ` ${raiderAid.text}` : '');
         rows.push(menRow(c));
         rows.push(foeRow(prisoners));
         rows.push({ label: 'Loot', value: `${gold} gold · ${food} food · ${goods} ${ITEMS[good].name}` });
         if (done.length) rows.push({ label: 'Rewards', value: done.join(' ') });
+        if (raiderAid) rows.push({ label: 'A lord’s thanks', value: `+${raiderAid.gold} gold` });
         rows.push(xp);
         const compXp = companionBattleXp(enemySlain);
         if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
@@ -8254,6 +8362,128 @@ export function createCampaign(opts = {}) {
     }
   }
 
+  // ---------- Small events on the map
+  // A little happens between the big wars. Now and then one small event happens: a village
+  // fire, a good harvest, a letter from a lady, a lord asking for help against raiders, or
+  // a captured merchant who pays for his freedom.
+  function rollSmallEvent(forceKind = null) {
+    const R = SMALL_EVENT_RULES;
+    if (!forceKind) {
+      if (day < R.firstDay) return null;
+      if (lastSmallEventDay > 0 && day < lastSmallEventDay + R.cooldownDays) return null;
+      if (Math.random() >= R.chance) return null;
+    }
+    const ownVillages = greyVillages();
+    const unraided = places.filter((p) => p.kind === 'village' && !isRaided(p));
+    const ladyOptions = DIP_FACTIONS.filter((f) => {
+      const L = ladyCharFor(f);
+      const d = dip[f];
+      return L && LETTER_CHARACTERS[L] && court[f] && court[f].status !== 'married' && d && d.status !== 'conquered';
+    });
+    const raiderFoes = enemyParties.filter((e) => e.role === 'raider' && e.faction && atWarWithGrey(e.faction));
+    const aidLords = allyParties.filter((ap) => lordLoyalty[ap.id] && loyaltyOf(ap.id) >= LORD_LOYALTY_RULES.lowLoyalty);
+    const canAid = aidLords.length > 0 && ownVillages.length > 0 && raiderFoes.length > 0;
+    const kinds = [];
+    if (unraided.length) kinds.push('fire');
+    if (ownVillages.some((p) => !isRaided(p))) kinds.push('harvest');
+    if (ladyOptions.length) kinds.push('lady');
+    if (canAid) kinds.push('aid');
+    kinds.push('merchant');
+    const kind = forceKind && kinds.includes(forceKind) ? forceKind : kinds[Math.floor(Math.random() * kinds.length)];
+    lastSmallEventDay = day;
+    if (kind === 'fire') {
+      const pool = places.filter((p) => p.kind === 'village' && !isRaided(p));
+      const v = pool[Math.floor(Math.random() * pool.length)];
+      v.raidedDay = day;
+      const own = v.owner === PLAYER_FACTION;
+      return {
+        kind,
+        text: `Fire broke out in ${v.name}. ${own ? 'Stores were lost and its tax stops until it recovers' : 'Its stores were lost and the village will recover'} in ${RAID_RECOVERY_DAYS} days.`,
+      };
+    }
+    if (kind === 'harvest') {
+      const pool = ownVillages.filter((p) => !isRaided(p));
+      const v = pool[Math.floor(Math.random() * pool.length)];
+      addFood('grain', R.harvestGrain);
+      return { kind, text: `Good harvest at ${v.name}! The village sends ${R.harvestGrain} Grain to your stores.` };
+    }
+    if (kind === 'lady') {
+      const f = ladyOptions[Math.floor(Math.random() * ladyOptions.length)];
+      const id = ladyCharFor(f);
+      const C = LETTER_CHARACTERS[id];
+      const F = FACTIONS[f] || fallbackFaction;
+      const lines = [
+        `My lord,\n\nThe days are long and the court is quiet. I found myself thinking of the Grey, and of the rider who came to our gate. I hope this letter finds you in good health.\n\n${C.name}`,
+        `My lord,\n\nI send a few lines to wish you well. The road between our lands is long, but a letter can shorten it. Come and visit us when the wars allow.\n\n${C.name}`,
+        `My lord,\n\nA minstrel sang of the Grey last night, and every soul in the hall turned to listen. I thought of you. Write to me when you can.\n\n${C.name}`,
+      ];
+      addLetter({
+        from: id,
+        to: 'player',
+        sentDay: day,
+        arriveDay: day + LETTER_RULES.travelDays,
+        kind: 'lady-letter',
+        subject: `A letter from ${C.name}`,
+        body: lines[Math.floor(Math.random() * lines.length)],
+        faction: f,
+        delivered: false,
+        read: false,
+      });
+      return { kind, text: `A letter from ${C.name} of ${F.short} is on its way. It will reach you tomorrow.` };
+    }
+    if (kind === 'aid') {
+      const ap = aidLords[Math.floor(Math.random() * aidLords.length)];
+      const pool = ownVillages.filter((p) => !isRaided(p));
+      const v = pool.length ? pool[Math.floor(Math.random() * pool.length)] : ownVillages[0];
+      aidCall = { lordId: ap.id, lordName: ap.name, placeId: v.id, untilDay: day + R.aidDays, reward: R.aidReward };
+      return {
+        kind,
+        text: `${ap.name} asks for help: raiders are burning ${v.name}! Break a raider war band by day ${aidCall.untilDay} and he will pay ${R.aidReward} gold.`,
+      };
+    }
+    const gold = randInt(R.merchantGoldMin, R.merchantGoldMax);
+    army.gold += gold;
+    return { kind: 'merchant', text: `Your riders caught a merchant on the road. He paid ${gold} gold for his release.` };
+  }
+
+  // A lord's call for help against raiders runs out: the raiders burn the village and the
+  // lord loses heart in you.
+  function updateAidCall() {
+    if (!aidCall || day <= aidCall.untilDay) return '';
+    const call = aidCall;
+    aidCall = null;
+    const v = byId.get(call.placeId);
+    let text;
+    if (v && v.owner === PLAYER_FACTION && v.kind === 'village' && !isRaided(v)) {
+      v.raidedDay = day;
+      text = `Raiders burned ${v.name}.`;
+    } else {
+      text = 'The raiders got away before you could stop them.';
+    }
+    const ap = allyParties.find((a) => a.id === call.lordId);
+    if (ap && lordLoyalty[ap.id]) {
+      const lv = adjustLoyalty(ap.id, -SMALL_EVENT_RULES.aidFailLoyaltyLoss);
+      text += ` ${ap.name} is disappointed: loyalty now ${lv}/100.`;
+    }
+    return text;
+  }
+
+  // A won field battle against a raider band answers a lord's call for help.
+  function noteRaiderAid() {
+    if (!aidCall || day > aidCall.untilDay) return null;
+    const R = SMALL_EVENT_RULES;
+    const call = aidCall;
+    aidCall = null;
+    army.gold += call.reward;
+    let loyal = '';
+    const ap = allyParties.find((a) => a.id === call.lordId);
+    if (ap && lordLoyalty[ap.id]) {
+      const lv = adjustLoyalty(ap.id, R.aidLoyaltyGain);
+      loyal = ` ${ap.name} gains ${R.aidLoyaltyGain} loyalty (now ${lv}).`;
+    }
+    return { gold: call.reward, text: `You answered ${call.lordName}'s call for help. He pays ${call.reward} gold.${loyal}` };
+  }
+
   // Every new day: villages recover, owned towns pay tax and grow their garrison,
   // the troops eat, and any siege of Grey City moves one day closer to the end.
   function onNewDay() {
@@ -8435,6 +8665,12 @@ export function createCampaign(opts = {}) {
       parts.push(courierNotes.join(' '));
       sfxc('page');
     }
+    // 7b2. Small events on the map: a fire, a harvest, a lady's letter, a call for help,
+    // or a captured merchant. A call for help against raiders runs out after a few days.
+    const aidExpired = updateAidCall();
+    if (aidExpired) parts.push(aidExpired);
+    const smallEvent = rollSmallEvent();
+    if (smallEvent) parts.push(smallEvent.text);
     const siegeMsg = resolveSieges();
     if (siegeMsg) parts.push(siegeMsg);
     sfxc('bell');
@@ -8844,6 +9080,7 @@ export function createCampaign(opts = {}) {
     else if (act === 'sell-prisoners') doSellPrisoners();
     else if (act === 'ransom-lord') doRansomLord(btn.dataset.lord);
     else if (act === 'imprison') doImprison(btn.dataset.lord);
+    else if (act === 'execute-lord') doExecuteLord(btn.dataset.lord);
     else if (act === 'raid' || act === 'siege' || act === 'defend') startBattleFromTown(act);
     else if (act === 'siege-start') doStartSiege(btn.dataset.method);
     else if (act === 'siege-cancel') doCancelSiege();
@@ -9154,6 +9391,7 @@ export function createCampaign(opts = {}) {
       talk: talk.open ? { mode: talk.mode, partyId: talk.partyId, charId: talk.charId, caravanId: talk.caravanId || null, context: talk.context, text: talkMsg, reply: talk.text || '' } : null,
       talkModel: (talkPreview && talkPreview.id) || null,
       siege: siegeOp ? { ...siegeOp, name: SIEGE_METHODS[siegeOp.method].name } : null,
+      smallEvents: { lastDay: lastSmallEventDay, aidCall: aidCall ? { ...aidCall } : null },
       diplomacyOpen,
       enemies: enemyParties.map((ep) => ({
         id: ep.id,
@@ -9179,6 +9417,7 @@ export function createCampaign(opts = {}) {
         captive: army.captiveLords.includes(ep.id),
         imprisoned: isImprisoned(ep.id),
         turned: !!ep.turned,
+        executed: !!ep.executed,
         traitor: !!ep.traitor,
       })),
       allies: allyParties.map((ap) => ({
@@ -9271,6 +9510,7 @@ export function createCampaign(opts = {}) {
     sellPrisoners: doSellPrisoners,
     ransomLord: doRansomLord,
     imprison: doImprison,
+    executeLord: doExecuteLord,
     orderAlly: setAllyOrder,
     closeOrders,
     acceptContract: doAcceptContract,
@@ -9315,6 +9555,8 @@ export function createCampaign(opts = {}) {
     talkCompanion,
     lordGift: doLordGift,
     turnLord: doTurnLord,
+    // Test helper: force one small event on the map (fire, harvest, lady, aid or merchant).
+    smallEvent: (kind = null) => rollSmallEvent(kind),
     // Test helper: change a hired companion's level, XP or away state.
     setCompanion: (id, patch) => {
       const c = companions[id];
