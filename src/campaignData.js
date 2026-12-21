@@ -488,6 +488,79 @@ export const FIEF_RULES = {
   troopsCap: 12, // most extra soldiers each village can give his party
 };
 
+// Trade between towns. Each trade good is cheap where it is made (its kingdom's home
+// good) and costs more far away. Every town also has its own daily price drift, so the
+// best place to buy and sell changes from day to day.
+export const TRADE_RULES = {
+  goods: ['fish', 'ore', 'wool', 'spice'],
+  buyMarkup: 1.1, // you pay this share above the town's local price
+  sellMarkdown: 0.9, // you get this share below the town's local price
+  barterBuy: 0.03, // buying goods costs 3% less per rank of Barter
+  driftMin: 0.88, // lowest daily local price factor
+  driftMax: 1.16, // highest daily local price factor
+  refreshChance: 0.35, // chance each day that a town's price for a good changes
+};
+// Local price factor of each trade good by the kingdom that rules the town.
+export const TRADE_GOOD_MUL = {
+  grey: { wool: 0.7, fish: 1.0, ore: 1.15, spice: 1.35 },
+  atland: { fish: 0.7, ore: 1.05, wool: 1.15, spice: 1.3 },
+  azarath: { ore: 0.7, wool: 1.05, fish: 1.15, spice: 1.2 },
+  sahra: { spice: 0.7, fish: 1.0, ore: 1.2, wool: 1.3 },
+};
+
+// Merchant caravans: one for each rival kingdom rolls between towns with goods to sell.
+// Meet a caravan on the road to trade, escort it to its next town for a fee, or rob it.
+export const CARAVAN_RULES = {
+  speed: 2.6, // map units per second (you can catch them)
+  goodsMin: 2,
+  goodsMax: 5, // of each trade good when a caravan restocks
+  goldMin: 120,
+  goldMax: 220, // gold a caravan carries to buy goods from you
+  sellMul: 1.08, // you pay this share of a good's value to buy from a caravan
+  buyMul: 0.92, // you get this share of a good's value to sell to a caravan
+  barterSell: 0.03, // buying from a caravan costs 3% less per rank of Barter
+  crossShare: 0.35, // share of trips that head for another kingdom's town
+  escortPayMin: 25,
+  escortPayMax: 120, // gold for guarding a caravan to its next town (more for a longer road)
+  escortPayPerUnit: 0.28, // gold per map unit between the caravan and its next town
+  escortRange: 55, // you must be this close to the caravan when it reaches the town
+  robFavourLoss: 12, // favour lost with the caravan's kingdom when you rob it
+};
+
+// Town projects. A town you own can build one project at a time. Each project is built
+// once in that town and then works for you every day.
+export const PROJECT_RULES = {
+  market: {
+    name: 'Market', cost: 160, days: 2, taxBonus: 0.2, sellBonus: 0.15,
+    desc: 'Taxes from this town rise 20%, and goods sell for 15% more here.',
+  },
+  watchtower: {
+    name: 'Watchtower', cost: 130, days: 2, sight: 105,
+    desc: 'Your riders spot enemy war parties within 105 map units of this town instead of 62.',
+  },
+  mill: {
+    name: 'Mill', cost: 110, days: 2, grainPerDay: 1,
+    desc: 'Your party gets 1 Grain each day while you hold this town.',
+  },
+};
+export const PROJECT_ORDER = ['market', 'watchtower', 'mill'];
+
+// Rival kingdoms at peace with the Grey sometimes hold a tournament or a feast in their
+// capital. Ride there as a guest: fight in the tournament for a prize and favour, or
+// greet the guests at the feast.
+export const RIVAL_EVENT_RULES = {
+  chance: 0.1, // chance each day that a kingdom at peace with the Grey plans an event
+  firstDay: 4, // no rival events are planned before this day
+  leadDays: 2, // days between the invitation and the event
+  lengthDays: 3, // days the event runs
+  feastShare: 0.45, // share of events that are feasts (the rest are tournaments)
+  tournamentEntry: 20, // gold to enter a rival kingdom's tournament
+  tournamentPrize: 350, // gold for winning it
+  tournamentRounds: 3, // melee, mounted melee, then a free-for-all
+  tournamentFavour: 6, // favour with the host kingdom for winning the tournament
+  feastFavour: 2, // favour from greeting a guest at a rival feast (once a day each)
+};
+
 // The map is spread out wide. Settlement positions are multiplied by MAP_SPREAD, so the
 // roads, labels and war parties all move outward with the land.
 export const MAP_SPREAD = 1.6;

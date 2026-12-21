@@ -3882,6 +3882,30 @@ window.__ironfield = {
   campaignBuyFood(kind) {
     return campaign ? campaign.buyFood(kind) : false;
   },
+  campaignBuyGood(item) {
+    return campaign ? campaign.buyGood(item) : false;
+  },
+  campaignBuildProject(project) {
+    return campaign ? campaign.buildProject(project) : false;
+  },
+  campaignEnterRivalTournament() {
+    return campaign ? campaign.enterRivalTournament() : false;
+  },
+  campaignSetRivalEvent(faction, patch) {
+    return campaign ? campaign.setRivalEvent(faction, patch) : null;
+  },
+  campaignOpenCaravan(id) {
+    return campaign ? campaign.openCaravan(id) : false;
+  },
+  campaignCaravanAction(action, good) {
+    return campaign ? campaign.caravanAction(action, good) : false;
+  },
+  campaignWarpCaravan(id, x, z) {
+    return campaign ? campaign.warpCaravan(id, x, z) : false;
+  },
+  campaignSetCaravan(id, patch) {
+    return campaign ? campaign.setCaravan(id, patch) : null;
+  },
   campaignSetFood(kind, qty, age = 0) {
     return campaign ? campaign.setFood(kind, qty, age) : null;
   },

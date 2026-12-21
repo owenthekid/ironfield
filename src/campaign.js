@@ -13,6 +13,7 @@ import {
   SIEGE_METHODS, FIEF_RULES, LETTER_CHARACTERS, LETTER_RULES,
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
+  TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -266,6 +267,9 @@ export function createCampaign(opts = {}) {
     flagMesh: null,
     offers: [], // town contract board
     dungeon: [], // captured lords and captains locked up in this town (capitals only)
+    projects: {}, // town projects built here (see PROJECT_RULES)
+    build: null, // project under construction: { id, daysLeft }
+    prices: rollGoodPrices(), // daily local price factor for each trade good
     // Grey settlements hold a militia that grows each few days. Enemy settlements hold
     // their defense force (a village militia or a capital garrison).
     garrison: s.faction === PLAYER_FACTION
@@ -989,6 +993,144 @@ export function createCampaign(opts = {}) {
   }
   for (const ap of allyParties) ensureWarbandFigure(ap);
 
+  // ---------- Merchant caravans on the map
+  // One caravan for each rival kingdom rolls between towns with trade goods. Meet it on the
+  // road to trade, escort it to its next town for a fee, or rob it at the cost of favour.
+  function rollCaravanGoods(c) {
+    const R = CARAVAN_RULES;
+    c.goods = {};
+    for (const g of TRADE_RULES.goods) c.goods[g] = randInt(R.goodsMin, R.goodsMax);
+    c.gold = randInt(R.goldMin, R.goldMax);
+  }
+  function pickCaravanDest(c) {
+    const R = CARAVAN_RULES;
+    const own = places.filter((p) => p.kind === 'town' && p.owner === c.faction);
+    let pool = own;
+    if (Math.random() < R.crossShare) {
+      const other = places.filter((p) => p.kind === 'town' && p.owner !== c.faction);
+      if (other.length) pool = other;
+    }
+    if (!pool.length) pool = places.filter((p) => p.kind === 'town');
+    const fresh = pool.filter((p) => Math.hypot(p.x - c.x, p.z - c.z) > 24);
+    const list = fresh.length ? fresh : pool;
+    const pick = list[Math.floor(Math.random() * list.length)];
+    if (pick) {
+      c.destId = pick.id;
+      const dist = Math.hypot(pick.x - c.x, pick.z - c.z);
+      c.escortReward = clamp(Math.round(dist * R.escortPayPerUnit + randInt(0, 10)), R.escortPayMin, R.escortPayMax);
+    }
+  }
+  function makeCaravan(f) {
+    const F = FACTIONS[f];
+    const C = COURTS[f] || {};
+    const homeP = byId.get(C.capital) || places[0];
+    const model = makeMounted('red', { noRider: true, faction: f, rank: 1 });
+    model.root.scale.setScalar(1.7 * MODEL_SCALE);
+    scene.add(model.root);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.95 * MODEL_SCALE, 1.15 * MODEL_SCALE, 26),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color('#e2b962'), transparent: true, opacity: 0.85, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    scene.add(ring);
+    const labelEl = document.createElement('button');
+    labelEl.type = 'button';
+    labelEl.className = 'camp-label enemy-label caravan-label';
+    labelEl.style.setProperty('--fcol', F.color);
+    labelEl.title = `${F.short} merchant caravan`;
+    $labels.appendChild(labelEl);
+    const c = {
+      id: `${f}-caravan`, caravan: true, name: `${F.short} caravan`, faction: f, factionDef: F,
+      homeId: homeP.id, destId: null,
+      x: homeP.x + 5, z: homeP.z + 5, yaw: 0,
+      speed: CARAVAN_RULES.speed, speedNow: 0, wait: 0,
+      goods: {}, gold: 0, alive: true, escort: false, escortReward: 0,
+      phase: Math.random() * TAU, model, ring, labelEl,
+    };
+    labelEl.addEventListener('click', () => openCaravan(c));
+    rollCaravanGoods(c);
+    return c;
+  }
+  const caravans = DIP_FACTIONS.map((f) => makeCaravan(f));
+  function resetCaravans() {
+    for (const c of caravans) {
+      const homeP = byId.get(c.homeId) || places[0];
+      c.x = clamp(homeP.x + 5, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+      c.z = clamp(homeP.z + 5, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+      c.yaw = 0; c.wait = 0; c.escort = false; c.escortReward = 0; c.alive = true; c.speedNow = 0;
+      rollCaravanGoods(c);
+      pickCaravanDest(c);
+      syncCaravanVisual(c);
+    }
+  }
+  function syncCaravanVisual(c) {
+    const show = c.alive && dipStatus(c.faction) !== 'conquered';
+    c.model.root.visible = show;
+    c.ring.visible = show;
+    if (!show) { c.labelEl.style.display = 'none'; return; }
+    c.model.root.position.set(c.x, 0, c.z);
+    c.model.root.rotation.y = c.yaw;
+    c.ring.position.set(c.x, 0.08, c.z);
+    const dest = c.destId ? byId.get(c.destId) : null;
+    c.labelEl.textContent = `${c.name}${c.escort ? ' · escort' : ''}${dest ? ` → ${dest.name}` : ''}`;
+  }
+  function arriveCaravan(c, dest) {
+    const F = c.factionDef;
+    if (c.escort) {
+      const R = CARAVAN_RULES;
+      const near = Math.hypot(party.x - c.x, party.z - c.z) <= R.escortRange;
+      const pay = c.escortReward || 0;
+      c.escort = false;
+      c.escortReward = 0;
+      if (near && pay > 0) {
+        army.gold += pay;
+        const msg = `You escorted the ${F.short} caravan safely to ${dest.name}. The merchants pay you ${pay} gold.`;
+        sfxc('coin');
+        showToast(msg);
+        pendingReport = msg;
+        lastReport = pendingReport;
+        save();
+      } else if (!near) {
+        const msg = `The ${F.short} caravan reached ${dest.name} without your escort. No escort pay.`;
+        showToast(msg);
+        pendingReport = msg;
+        lastReport = pendingReport;
+        save();
+      }
+    }
+    rollCaravanGoods(c);
+    c.wait = 1.4;
+    pickCaravanDest(c);
+    syncCaravanVisual(c);
+  }
+  function updateCaravans(dt) {
+    for (const c of caravans) {
+      c.speedNow = 0;
+      if (dipStatus(c.faction) === 'conquered') {
+        if (c.alive) { c.alive = false; syncCaravanVisual(c); }
+        continue;
+      }
+      if (!c.alive) { c.alive = true; syncCaravanVisual(c); }
+      if (!c.destId || !byId.get(c.destId)) pickCaravanDest(c);
+      const dest = c.destId ? byId.get(c.destId) : null;
+      if (!dest) continue;
+      if (c.wait > 0) {
+        c.wait = Math.max(0, c.wait - dt);
+        animateEnemy(c, dt);
+        continue;
+      }
+      const dist = Math.hypot(dest.x - c.x, dest.z - c.z);
+      if (dist <= dest.radius + 1.5) {
+        arriveCaravan(c, dest);
+        animateEnemy(c, dt);
+        continue;
+      }
+      moveEnemyToward(c, dest.x, dest.z, c.speed, dt);
+      animateEnemy(c, dt);
+    }
+  }
+
   // ---------- State
   let active = false;
   let lw = 0;
@@ -1072,6 +1214,7 @@ export function createCampaign(opts = {}) {
   resetRivalDiplomacy();
   resetTroopRanks();
   for (const ep of warbands()) syncEnemyVisual(ep);
+  resetCaravans();
   // Skills: experience from battles raises your level and gives skill points to spend.
   const skills = { level: 1, xp: 0, points: 1, ranks: {} };
   for (const id of Object.keys(SKILLS)) skills.ranks[id] = 0;
@@ -1103,6 +1246,57 @@ export function createCampaign(opts = {}) {
   function sellPrice(id) {
     const it = ITEMS[id];
     return it ? Math.max(1, Math.round(it.value * (1 + 0.05 * skillRank('barter')))) : 0;
+  }
+  // Local trade prices. A good is cheap in the kingdom that makes it and dear far away;
+  // each town's own daily drift shifts the price a little.
+  function rollGoodPrices() {
+    const R = TRADE_RULES;
+    const o = {};
+    for (const g of R.goods) o[g] = R.driftMin + Math.random() * (R.driftMax - R.driftMin);
+    return o;
+  }
+  function driftGoodPrices() {
+    const R = TRADE_RULES;
+    for (const p of places) {
+      if (!p.prices) p.prices = rollGoodPrices();
+      for (const g of R.goods) {
+        if (Math.random() < R.refreshChance) p.prices[g] = R.driftMin + Math.random() * (R.driftMax - R.driftMin);
+      }
+    }
+  }
+  function goodTownFactor(p, id) {
+    if (!p) return 1;
+    const tbl = TRADE_GOOD_MUL[p.owner] || TRADE_GOOD_MUL.grey || {};
+    const base = tbl[id] != null ? tbl[id] : 1;
+    const drift = p.prices && typeof p.prices[id] === 'number' ? p.prices[id] : 1;
+    return base * drift;
+  }
+  function goodBuyPriceAt(p, id) {
+    const it = ITEMS[id];
+    if (!it || !p) return 0;
+    const R = TRADE_RULES;
+    return Math.max(1, Math.round(it.value * goodTownFactor(p, id) * R.buyMarkup * (1 - R.barterBuy * skillRank('barter'))));
+  }
+  function goodSellPriceAt(p, id) {
+    const it = ITEMS[id];
+    if (!it) return 0;
+    if (!TRADE_RULES.goods.includes(id)) return sellPrice(id);
+    const R = TRADE_RULES;
+    let mul = goodTownFactor(p, id) * R.sellMarkdown * (1 + 0.05 * skillRank('barter'));
+    if (p && p.kind === 'town' && p.projects && p.projects.market) mul *= 1 + PROJECT_RULES.market.sellBonus;
+    return Math.max(1, Math.round(it.value * mul));
+  }
+  function caravanSellPrice(id) {
+    const it = ITEMS[id];
+    if (!it) return 0;
+    const R = CARAVAN_RULES;
+    return Math.max(1, Math.round(it.value * R.sellMul * (1 - R.barterSell * skillRank('barter'))));
+  }
+  function caravanBuyPrice(id) {
+    const it = ITEMS[id];
+    if (!it) return 0;
+    const R = CARAVAN_RULES;
+    return Math.max(1, Math.round(it.value * R.buyMul * (1 + 0.05 * skillRank('barter'))));
   }
   // Loot gold with the Scavenger skill.
   function lootGold(base) {
@@ -1176,10 +1370,98 @@ export function createCampaign(opts = {}) {
   let feast = null;
   // Face-to-face talk with a character (lady, king, captain or lord) or with a war party
   // met on the map. talk.mode is 'char' for a conversation or 'meet' for the meeting screen.
-  const talk = { open: false, mode: 'char', partyId: null, charId: null, context: 'map', text: '' };
+  const talk = { open: false, mode: 'char', partyId: null, charId: null, caravanId: null, context: 'map', text: '' };
   const talkGreetDays = {}; // charId -> day when you last gained favour by speaking with him
   // A siege camp outside an enemy town: { placeId, method, daysLeft, totalDays }.
   let siegeOp = null;
+  // Rival kingdoms at peace sometimes hold a tournament or a feast in their capital:
+  // { kind: 'tournament' | 'feast', placeId, startDay, endDay, guests: [charId] }.
+  const rivalEvents = {};
+  function resetRivalEvents() {
+    for (const k of Object.keys(rivalEvents)) delete rivalEvents[k];
+  }
+  function rivalEventGuests(f, kind) {
+    if (kind !== 'feast') return [];
+    const out = [];
+    const C = COURTS[f] || {};
+    if (C.kingId && LETTER_CHARACTERS[C.kingId]) out.push(C.kingId);
+    if (C.ladyId && LETTER_CHARACTERS[C.ladyId] && court[f] && court[f].status !== 'married') out.push(C.ladyId);
+    for (const id of Object.keys(LETTER_CHARACTERS)) {
+      const G = LETTER_CHARACTERS[id];
+      if (G.faction === f && G.role === 'keep' && !out.includes(id)) out.push(id);
+    }
+    // Kings and castle captains of kingdoms allied with the host come to the feast too.
+    for (const o of DIP_FACTIONS) {
+      if (o === f) continue;
+      const pair = rivalPair(f, o);
+      if (!pair || pair.status !== 'alliance') continue;
+      const K = COURTS[o] || {};
+      if (K.kingId && LETTER_CHARACTERS[K.kingId] && !out.includes(K.kingId)) out.push(K.kingId);
+      for (const id of Object.keys(LETTER_CHARACTERS)) {
+        const G = LETTER_CHARACTERS[id];
+        if (G.faction === o && G.role === 'keep' && !out.includes(id)) out.push(id);
+      }
+    }
+    return out;
+  }
+  function scheduleRivalEvent(f, kind, startDay = day + RIVAL_EVENT_RULES.leadDays) {
+    const C = COURTS[f];
+    const place = C ? byId.get(C.capital) : null;
+    if (!place || place.kind !== 'town') return null;
+    const start = Math.max(1, Math.floor(startDay));
+    rivalEvents[f] = {
+      kind: kind === 'feast' ? 'feast' : 'tournament',
+      placeId: place.id,
+      startDay: start,
+      endDay: start + RIVAL_EVENT_RULES.lengthDays - 1,
+      guests: rivalEventGuests(f, kind),
+    };
+    return rivalEvents[f];
+  }
+  // The rival event under way at this place, if any.
+  function rivalEventAt(p) {
+    if (!p || p.owner === PLAYER_FACTION) return null;
+    const ev = rivalEvents[p.owner];
+    if (!ev || ev.placeId !== p.id) return null;
+    if (day < ev.startDay || day > ev.endDay) return null;
+    const st = dipStatus(p.owner);
+    if (st !== 'peace' && st !== 'alliance') return null;
+    return ev;
+  }
+  function updateRivalEvents() {
+    const notes = [];
+    const R = RIVAL_EVENT_RULES;
+    for (const f of DIP_FACTIONS) {
+      const F = FACTIONS[f];
+      const ev = rivalEvents[f];
+      const status = dipStatus(f);
+      const capital = byId.get((COURTS[f] || {}).capital);
+      if (ev) {
+        const cancelled = status === 'war' || status === 'conquered' || !capital || capital.owner !== f;
+        if (cancelled || day > ev.endDay) {
+          if (tournament && tournament.foreign === f) tournament = null;
+          if (cancelled && status === 'war' && day <= ev.endDay) {
+            notes.push(`${F.leader}'s ${ev.kind} at ${capital ? capital.name : 'the capital'} is called off: ${F.short} is at war with the Grey.`);
+          }
+          rivalEvents[f] = null;
+          continue;
+        }
+        if (day === ev.startDay) {
+          notes.push(ev.kind === 'tournament'
+            ? `A tournament begins at ${capital.name}! ${F.leader} welcomes guests at peace with ${F.short}.`
+            : `A feast begins in the great hall of ${capital.name}! ${F.leader} welcomes guests at peace with ${F.short}.`);
+        }
+        continue;
+      }
+      if (day < R.firstDay) continue;
+      if (status !== 'peace' && status !== 'alliance') continue;
+      if (Math.random() >= R.chance) continue;
+      const kind = Math.random() < R.feastShare ? 'feast' : 'tournament';
+      scheduleRivalEvent(f, kind);
+      notes.push(`${F.leader} of ${F.short} invites you to a ${kind} at ${capital ? capital.name : 'the capital'} in ${R.leadDays} days.`);
+    }
+    return notes;
+  }
   const hudText = { day: '', phase: '', status: '', res: '', courier: '' };
 
   // Keep the rank lists in step with the branch totals in army.troops. When men are
@@ -1475,7 +1757,9 @@ export function createCampaign(opts = {}) {
     if (ep.ally) return true;
     if (Math.hypot(ep.x - party.x, ep.z - party.z) <= ENEMY_SIGHT_RANGE) return true;
     for (const p of places) {
-      if (p.owner === PLAYER_FACTION && Math.hypot(ep.x - p.x, ep.z - p.z) <= SETTLEMENT_SIGHT_RANGE) return true;
+      if (p.owner !== PLAYER_FACTION) continue;
+      const sight = p.projects && p.projects.watchtower ? PROJECT_RULES.watchtower.sight : SETTLEMENT_SIGHT_RANGE;
+      if (Math.hypot(ep.x - p.x, ep.z - p.z) <= sight) return true;
     }
     for (const ap of allyParties) {
       if (ap.alive && Math.hypot(ep.x - ap.x, ep.z - ap.z) <= ENEMY_SIGHT_RANGE * 0.75) return true;
@@ -1610,7 +1894,9 @@ export function createCampaign(opts = {}) {
   function taxOf(p) {
     if (p.owner !== PLAYER_FACTION || isRaided(p) || p.lord) return 0;
     const base = SETTLEMENT_RULES[p.kind].tax;
-    return Math.round(base * (1 + 0.1 * skillRank('steward')));
+    let mul = 1 + 0.1 * skillRank('steward');
+    if (p.kind === 'town' && p.projects && p.projects.market) mul += PROJECT_RULES.market.taxBonus;
+    return Math.round(base * mul);
   }
   function lordOf(p) {
     return p && p.lord ? allyParties.find((a) => a.id === p.lord) : null;
@@ -1861,6 +2147,9 @@ export function createCampaign(opts = {}) {
           offers: (p.offers || []).map((c) => ({ ...c })),
           dungeon: [...dungeonOf(p)],
           lord: p.lord || null,
+          projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, true])),
+          build: p.build ? { ...p.build } : null,
+          prices: { ...(p.prices || {}) },
         })),
         enemies: enemyParties.map((ep) => ({
           id: ep.id, x: ep.x, z: ep.z, yaw: ep.yaw, alive: ep.alive, state: ep.state,
@@ -1881,6 +2170,8 @@ export function createCampaign(opts = {}) {
         letters: { seq: letters.seq, items: letters.items.map((l) => ({ ...l })) },
         tournament: tournament ? { ...tournament, guests: tournament.guests ? [...tournament.guests] : [] } : null,
         feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
+        rivalEvents: Object.fromEntries(DIP_FACTIONS.map((f) => [f, rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null])),
+        caravans: caravans.map((c) => ({ id: c.id, x: c.x, z: c.z, yaw: c.yaw, destId: c.destId, wait: c.wait, escort: c.escort, escortReward: c.escortReward, goods: { ...c.goods }, gold: c.gold, alive: c.alive })),
         talkGreetDays: { ...talkGreetDays },
         siege: siegeOp ? { ...siegeOp } : null,
         questsDone: [...questsDone],
@@ -2012,15 +2303,17 @@ export function createCampaign(opts = {}) {
     tournament = null;
     if (data.tournament && byId.get(data.tournament.placeId)) {
       const grand = !!data.tournament.grand;
-      const rounds = grand ? GRAND_TOURNAMENT.rounds : TOURNAMENT_ROUNDS;
+      const foreign = !grand && data.tournament.foreign && DIP_FACTIONS.includes(data.tournament.foreign) ? data.tournament.foreign : null;
+      const rounds = grand ? GRAND_TOURNAMENT.rounds : foreign ? RIVAL_EVENT_RULES.tournamentRounds : TOURNAMENT_ROUNDS;
       tournament = {
         placeId: data.tournament.placeId,
         round: clamp(Math.floor(data.tournament.round || 1), 1, rounds),
         grand,
         rounds,
-        prize: grand ? GRAND_TOURNAMENT.prize : TOURNAMENT_PRIZE,
+        prize: grand ? GRAND_TOURNAMENT.prize : foreign ? RIVAL_EVENT_RULES.tournamentPrize : TOURNAMENT_PRIZE,
         guests: Array.isArray(data.tournament.guests) ? data.tournament.guests.filter((id) => LETTER_CHARACTERS[id]) : [],
       };
+      if (foreign) tournament.foreign = foreign;
     }
     feast = null;
     if (data.feast && byId.get(data.feast.placeId) && Array.isArray(data.feast.guests)) {
@@ -2100,6 +2393,19 @@ export function createCampaign(opts = {}) {
         ? sp.dungeon.filter((id) => enemyParties.some((e) => e.id === id))
         : [];
       p.lord = sp.lord && allyParties.some((a) => a.id === sp.lord) ? sp.lord : null;
+      p.projects = {};
+      if (sp.projects && typeof sp.projects === 'object') {
+        for (const id of PROJECT_ORDER) if (sp.projects[id]) p.projects[id] = true;
+      }
+      p.build = sp.build && PROJECT_RULES[sp.build.id]
+        ? { id: sp.build.id, daysLeft: Math.max(0, Math.floor(sp.build.daysLeft || 0)) }
+        : null;
+      p.prices = rollGoodPrices();
+      if (sp.prices && typeof sp.prices === 'object') {
+        for (const g of TRADE_RULES.goods) {
+          if (typeof sp.prices[g] === 'number') p.prices[g] = clamp(sp.prices[g], TRADE_RULES.driftMin, TRADE_RULES.driftMax);
+        }
+      }
       applyPlaceLook(p);
     }
     for (const se of data.enemies || []) {
@@ -2149,6 +2455,42 @@ export function createCampaign(opts = {}) {
       ap.troops = { ...ap.defTroops, ...(sa.troops || {}) };
       syncEnemyVisual(ap);
     }
+    // Rival tournaments and feasts. Older saves have none.
+    resetRivalEvents();
+    if (data.rivalEvents && typeof data.rivalEvents === 'object') {
+      for (const f of DIP_FACTIONS) {
+        const se = data.rivalEvents[f];
+        const place = se && se.placeId ? byId.get(se.placeId) : null;
+        if (!se || !place || place.kind !== 'town') continue;
+        rivalEvents[f] = {
+          kind: se.kind === 'feast' ? 'feast' : 'tournament',
+          placeId: place.id,
+          startDay: Math.max(1, Math.floor(se.startDay || 1)),
+          endDay: Math.max(1, Math.floor(se.endDay || 1)),
+          guests: Array.isArray(se.guests) ? se.guests.filter((id) => LETTER_CHARACTERS[id]) : rivalEventGuests(f, se.kind === 'feast' ? 'feast' : 'tournament'),
+        };
+        if (!rivalEvents[f].guests.length && rivalEvents[f].kind === 'feast') rivalEvents[f].guests = rivalEventGuests(f, 'feast');
+      }
+    }
+    // Merchant caravans. Older saves start them fresh at their home capitals.
+    resetCaravans();
+    for (const sc of Array.isArray(data.caravans) ? data.caravans : []) {
+      const c = caravans.find((x) => x.id === sc.id);
+      if (!c) continue;
+      c.x = clamp(sc.x * coordScale, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+      c.z = clamp(sc.z * coordScale, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+      c.yaw = sc.yaw || 0;
+      const dest = sc.destId ? byId.get(sc.destId) : null;
+      if (dest && dest.kind === 'town') c.destId = dest.id;
+      c.wait = Math.max(0, sc.wait || 0);
+      c.escort = !!sc.escort;
+      c.escortReward = Math.max(0, Math.floor(sc.escortReward || 0));
+      c.gold = Math.max(0, Math.floor(sc.gold || 0));
+      c.goods = {};
+      for (const g of TRADE_RULES.goods) c.goods[g] = Math.max(0, Math.floor((sc.goods && sc.goods[g]) || 0));
+      c.alive = sc.alive !== false;
+      syncCaravanVisual(c);
+    }
     contracts.active = data.contracts && Array.isArray(data.contracts.active)
       ? data.contracts.active.filter(validContract).map((c) => ({ ...c }))
       : [];
@@ -2197,11 +2539,16 @@ export function createCampaign(opts = {}) {
       p.garrison = defaultGarrison(p);
       p.offers = [];
       p.dungeon = [];
+      p.projects = {};
+      p.build = null;
+      p.prices = rollGoodPrices();
       applyPlaceLook(p);
     }
     resetDiplomacy();
     resetRivalDiplomacy();
     resetEnemyParties();
+    resetRivalEvents();
+    resetCaravans();
     resetSkills();
     resetCourtship();
     resetLetters();
@@ -3553,6 +3900,14 @@ export function createCampaign(opts = {}) {
       labelVec.set(ep.x, 4.2, ep.z);
       placeOneLabel(ep.labelEl, labelVec, boxes);
     }
+    for (const c of caravans) {
+      if (!c.alive) {
+        c.labelEl.style.display = 'none';
+        continue;
+      }
+      labelVec.set(c.x, 3.6, c.z);
+      placeOneLabel(c.labelEl, labelVec, boxes);
+    }
   }
   function placeLabels() {
     if (!lw || !lh) return;
@@ -3666,11 +4021,13 @@ export function createCampaign(opts = {}) {
         row = '<div class="town-row"><span class="town-row-label">Sell</span>';
         for (const g of goods) {
           const it = ITEMS[g.id];
-          row += `<button class="act-btn" type="button" data-act="sell" data-item="${g.id}">${it.name} ×${g.qty} <em>${sellPrice(g.id)} gold</em></button>`;
+          row += `<button class="act-btn" type="button" data-act="sell" data-item="${g.id}">${it.name} ×${g.qty} <em>${goodSellPriceAt(p, g.id)} gold</em></button>`;
         }
         row += '</div>';
         html += row;
       }
+      // Trade goods: buy cheap where they are made, sell them where they are dear.
+      html += tradeGoodsHtml(p, false);
       // Prisoners: sell captured soldiers, ransom captured lords and captains, or lock
       // them in the dungeon of your capital (towns only).
       const jail = dungeonOf(p);
@@ -3768,6 +4125,29 @@ export function createCampaign(opts = {}) {
           html += `<div class="town-note">Grant this ${what} to a lord and it becomes his to tax and care for. In return his war party grows a little each day.</div>`;
         }
       }
+      // Town projects: a market, a watchtower or a mill, built one at a time in a town.
+      if (p.kind === 'town') {
+        const built = PROJECT_ORDER.filter((id) => p.projects && p.projects[id]);
+        const unbuilt = PROJECT_ORDER.filter((id) => !(p.projects && p.projects[id]));
+        if (unbuilt.length) {
+          row = '<div class="town-row"><span class="town-row-label">Projects</span>';
+          for (const id of unbuilt) {
+            const P = PROJECT_RULES[id];
+            const busy = !!p.build;
+            row += `<button class="act-btn" type="button" data-act="build-project" data-project="${id}"${army.gold < P.cost || busy ? ' disabled' : ''}>Build ${P.name} <em>${P.cost} gold · ${P.days} days</em></button>`;
+          }
+          row += '</div>';
+          html += row;
+        }
+        let pnote = '';
+        if (p.build) {
+          const B = PROJECT_RULES[p.build.id];
+          pnote += `Building ${B.name} in ${p.name}: ${p.build.daysLeft} ${p.build.daysLeft === 1 ? 'day' : 'days'} left. `;
+        }
+        if (built.length) pnote += `Built here: ${built.map((id) => PROJECT_RULES[id].name).join(', ')}. `;
+        if (unbuilt.length) pnote += unbuilt.map((id) => `${PROJECT_RULES[id].name}: ${PROJECT_RULES[id].desc}`).join(' ');
+        if (pnote) html += `<div class="town-note">${pnote.trim()}</div>`;
+      }
       // Tax and garrison. Pick which troops stay to hold the walls.
       const rule = SETTLEMENT_RULES[p.kind];
       const raided = isRaided(p);
@@ -3798,25 +4178,60 @@ export function createCampaign(opts = {}) {
       } else {
         html += `<div class="town-note">At peace with ${f.short}. Their war parties keep to their own lands, and you cannot raid this ${p.kind} while the peace holds. Declare war in the Diplomacy panel to attack.</div>`;
       }
+      // In a rival town at peace you may buy and sell trade goods at its market.
+      if (p.kind === 'town') html += tradeGoodsHtml(p, true);
       // A guest at a rival capital: the king, the lady and the captain of the castle hold
-      // court here. Speak with them in person: kind words can win a lady's heart.
+      // court here. While a rival feast is under way the guests fill the great hall
+      // instead; while a rival tournament runs you may enter and fight in the pit.
       if (p.kind === 'town' && p.capital) {
-        const ladyC = COURTS[p.owner];
-        let crow = '<div class="town-row"><span class="town-row-label">Court</span>';
-        let hereCount = 0;
-        for (const [id, C] of Object.entries(LETTER_CHARACTERS)) {
-          if (C.faction !== p.owner) continue;
-          const isKing = C.role === 'king' && ladyC && id === ladyC.kingId;
-          const isKeep = C.role === 'keep' && C.capitalId === p.id;
-          const isLady = C.role === 'lady' && C.court === p.owner && court[C.court] && court[C.court].status !== 'married';
-          if (!isKing && !isKeep && !isLady) continue;
-          hereCount += 1;
-          crow += `<button class="act-btn" type="button" data-act="talk" data-char="${id}" data-ctx="court">Speak with ${C.name}${isLady ? ' <em>courtship</em>' : ''}</button>`;
-        }
-        crow += '</div>';
-        if (hereCount) {
-          html += crow;
-          html += `<div class="town-note">You are a guest at the court of ${f.leader}. Speak with the king, the lady or the captain of the castle.${ladyC && court[p.owner].status !== 'married' ? ` ${ladyC.lady} is here; kind words and gifts win her heart (courtship ${court[p.owner].value}/100).` : ''}</div>`;
+        const ev = rivalEventAt(p);
+        const R = RIVAL_EVENT_RULES;
+        const left = ev ? ev.endDay - day + 1 : 0;
+        if (ev && ev.kind === 'feast') {
+          const names = ev.guests.map((id) => (LETTER_CHARACTERS[id] || {}).name).filter(Boolean);
+          html += `<div class="town-note">${f.leader} holds a feast in the great hall of ${p.name} for ${left} more ${left === 1 ? 'day' : 'days'}. Guests: ${names.join(', ')}. Greet a guest to raise favour with their homeland (once a day each).</div>`;
+          let frow = '<div class="town-row"><span class="town-row-label">Feast guests</span>';
+          for (const gid of ev.guests) {
+            const G = LETTER_CHARACTERS[gid];
+            if (!G) continue;
+            const done = talkGreetDays[gid] === day;
+            const home = (FACTIONS[G.faction] || fallbackFaction).short;
+            const tag = G.role === 'lady' ? ' <em>courtship</em>' : G.faction !== PLAYER_FACTION ? ` <em>${home}${done ? ' · greeted' : ` · +${R.feastFavour}`}</em>` : '';
+            frow += `<button class="act-btn" type="button" data-act="talk" data-char="${gid}" data-ctx="feast">Speak with ${G.name}${tag}</button>`;
+          }
+          frow += '</div>';
+          html += frow;
+        } else {
+          const ladyC = COURTS[p.owner];
+          let crow = '<div class="town-row"><span class="town-row-label">Court</span>';
+          let hereCount = 0;
+          for (const [id, C] of Object.entries(LETTER_CHARACTERS)) {
+            if (C.faction !== p.owner) continue;
+            const isKing = C.role === 'king' && ladyC && id === ladyC.kingId;
+            const isKeep = C.role === 'keep' && C.capitalId === p.id;
+            const isLady = C.role === 'lady' && C.court === p.owner && court[C.court] && court[C.court].status !== 'married';
+            if (!isKing && !isKeep && !isLady) continue;
+            hereCount += 1;
+            crow += `<button class="act-btn" type="button" data-act="talk" data-char="${id}" data-ctx="court">Speak with ${C.name}${isLady ? ' <em>courtship</em>' : ''}</button>`;
+          }
+          crow += '</div>';
+          if (hereCount) {
+            html += crow;
+            html += `<div class="town-note">You are a guest at the court of ${f.leader}. Speak with the king, the lady or the captain of the castle.${ladyC && court[p.owner].status !== 'married' ? ` ${ladyC.lady} is here; kind words and gifts win her heart (courtship ${court[p.owner].value}/100).` : ''}</div>`;
+          }
+          if (ev && ev.kind === 'tournament') {
+            if (tournament && tournament.placeId === p.id) {
+              const rounds = tournament.rounds || TOURNAMENT_ROUNDS;
+              html += `<div class="town-row"><button class="act-btn war" type="button" data-act="tournament-fight">Fight round ${tournament.round} of ${rounds} <em>prize ${tournament.prize} gold</em></button></div>`;
+              html += `<div class="town-note">${f.leader}'s tournament at ${p.name}: round ${tournament.round} of ${rounds}. Fights are held in the fighting pit; the last round is a free-for-all. The champion wins ${tournament.prize} gold and favour with ${f.short}. Your own soldiers do not fight or fall here.</div>`;
+            } else if (tournament) {
+              const other = byId.get(tournament.placeId);
+              html += `<div class="town-note">A tournament is under way at ${other ? other.name : 'another town'}. Finish it before you enter another.</div>`;
+            } else {
+              html += `<div class="town-row"><button class="act-btn war" type="button" data-act="rival-tournament"${army.gold < R.tournamentEntry ? ' disabled' : ''}>Enter the tournament <em>${R.tournamentEntry} gold entry · ${R.tournamentPrize} gold prize</em></button></div>`;
+              html += `<div class="town-note">${f.leader} holds a tournament at ${p.name} for ${left} more ${left === 1 ? 'day' : 'days'}. Pay ${R.tournamentEntry} gold to enter: win ${R.tournamentRounds} rounds in the fighting pit and take ${R.tournamentPrize} gold and +${R.tournamentFavour} favour with ${f.short}.</div>`;
+            }
+          }
         }
       }
     } else if (p.kind === 'town') {
@@ -3979,15 +4394,82 @@ export function createCampaign(opts = {}) {
   }
 
   function doSellGood(id) {
+    const p = openPanelFor;
     const it = ITEMS[id];
-    if (!openPanelFor || openPanelFor.owner !== PLAYER_FACTION || !it || it.type !== 'good') return false;
+    if (!p || !(p.owner === PLAYER_FACTION || canTradeAt(p)) || !it || it.type !== 'good') return false;
     if (itemQty(id) <= 0) return false;
     removeItem(id, 1);
-    const price = sellPrice(id);
+    const price = goodSellPriceAt(p, id);
     army.gold += price;
-    townSay(`Sold 1 ${it.name} for ${price} gold.`);
+    townSay(`Sold 1 ${it.name} in ${p.name} for ${price} gold.`);
     sfxc('coin');
     save();
+    return true;
+  }
+
+  // True when you can trade goods in this town: one you own, or a rival town at peace.
+  function canTradeAt(p) {
+    return !!(p && p.kind === 'town' && (p.owner === PLAYER_FACTION || !atWarWithGrey(p.owner)));
+  }
+  // The trade goods rows of a town panel: buy at the town's price, and sell when asked.
+  function tradeGoodsHtml(p, withSell) {
+    if (!p || p.kind !== 'town') return '';
+    const R = TRADE_RULES;
+    let out = '<div class="town-row"><span class="town-row-label">Buy goods</span>';
+    for (const gid of R.goods) {
+      const it = ITEMS[gid];
+      if (!it) continue;
+      const bp = goodBuyPriceAt(p, gid);
+      out += `<button class="act-btn" type="button" data-act="buy-good" data-item="${gid}"${army.gold < bp ? ' disabled' : ''}>${it.name} <em>${bp} gold · you have ${itemQty(gid)}</em></button>`;
+    }
+    out += '</div>';
+    if (withSell) {
+      const owned = R.goods.filter((gid) => itemQty(gid) > 0);
+      if (owned.length) {
+        out += '<div class="town-row"><span class="town-row-label">Sell goods</span>';
+        for (const gid of owned) {
+          out += `<button class="act-btn" type="button" data-act="sell" data-item="${gid}">${ITEMS[gid].name} ×${itemQty(gid)} <em>${goodSellPriceAt(p, gid)} gold</em></button>`;
+        }
+        out += '</div>';
+      }
+    }
+    const priceLine = R.goods.map((gid) => `${ITEMS[gid].name}: buy ${goodBuyPriceAt(p, gid)}, sell ${goodSellPriceAt(p, gid)}`).join(' · ');
+    const market = p.owner === PLAYER_FACTION && p.projects && p.projects.market ? ' Your market adds 15% to goods sold here.' : '';
+    out += `<div class="town-note">Trade goods in ${p.name}: ${priceLine}. Each good is cheap in the kingdom that makes it and dear far away, and every town's prices change a little each day.${market}</div>`;
+    return out;
+  }
+
+  // Buy one trade good in a town at that town's price.
+  function doBuyGood(id) {
+    const p = openPanelFor;
+    const it = ITEMS[id];
+    if (!canTradeAt(p) || !it || !TRADE_RULES.goods.includes(id)) return false;
+    const price = goodBuyPriceAt(p, id);
+    if (army.gold < price) { townSay(`Not enough gold. ${it.name} costs ${price} gold here.`); return false; }
+    army.gold -= price;
+    addItem(id, 1);
+    townSay(`Bought 1 ${it.name} in ${p.name} for ${price} gold. Sell it where the price is higher.`);
+    sfxc('coin');
+    save();
+    return true;
+  }
+
+  // Start a town project: a market, a watchtower or a mill (see PROJECT_RULES).
+  function doBuildProject(id) {
+    const p = openPanelFor;
+    const P = PROJECT_RULES[id];
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || !P) return false;
+    if (!p.projects) p.projects = {};
+    if (p.projects[id]) { townSay(`${P.name} is already built in ${p.name}.`); return false; }
+    if (p.build) { townSay(`${p.name} is already building ${PROJECT_RULES[p.build.id].name}. Finish it first.`); return false; }
+    if (army.gold < P.cost) { townSay(`${P.name} costs ${P.cost} gold. You have ${army.gold}.`); return false; }
+    army.gold -= P.cost;
+    p.build = { id, daysLeft: P.days };
+    townSay(`Building ${P.name} in ${p.name} for ${P.cost} gold. Ready in ${P.days} ${P.days === 1 ? 'day' : 'days'}. ${P.desc}`);
+    sfxc('coin');
+    save();
+    renderTownPanel();
+    updateHud();
     return true;
   }
 
@@ -4164,7 +4646,7 @@ export function createCampaign(opts = {}) {
         const it = ITEMS[slot.id];
         if (!it) return '';
         const canEquip = it.type === 'weapon' || it.type === 'armor';
-        const sellNote = it.type === 'good' ? ` Sell for ${sellPrice(slot.id)} gold.` : '';
+        const sellNote = it.type === 'good' ? ' Sell it in your towns; each town pays a different price.' : '';
         return `<div class="party-item"><span><span class="nm">${it.name}</span><span class="qty">×${slot.qty}</span>` +
           `<span class="item-desc">${it.desc}${sellNote}</span></span>` +
           (canEquip ? `<button class="act-btn" type="button" data-act="equip" data-item="${slot.id}">Equip</button>` : '') +
@@ -5151,6 +5633,7 @@ export function createCampaign(opts = {}) {
     talk.charId = charId;
     talk.context = context;
     talk.partyId = (optsIn && optsIn.partyId) || null;
+    talk.caravanId = null;
     talkMsg = '';
     talk.text = '';
     sfxc('page');
@@ -5161,6 +5644,7 @@ export function createCampaign(opts = {}) {
   function closeTalk() {
     if (!talk.open) return false;
     talk.open = false;
+    talk.caravanId = null;
     talkMsg = '';
     sfxc('click');
     const el = $('talk-panel');
@@ -5178,6 +5662,7 @@ export function createCampaign(opts = {}) {
     talk.mode = 'meet';
     talk.partyId = ep.id;
     talk.charId = null;
+    talk.caravanId = null;
     talk.context = 'map';
     talkMsg = '';
     talk.text = '';
@@ -5185,6 +5670,106 @@ export function createCampaign(opts = {}) {
     renderTalkPanel();
     updateHud();
     return true;
+  }
+  // Meet a merchant caravan on the road: trade, escort or rob.
+  function openCaravan(cOrId) {
+    const c = typeof cOrId === 'string' ? caravans.find((x) => x.id === cOrId) : cOrId;
+    if (!active || !c || !c.alive || mapBlocked()) return false;
+    talk.open = true;
+    talk.mode = 'caravan';
+    talk.caravanId = c.id;
+    talk.partyId = null;
+    talk.charId = null;
+    talk.context = 'map';
+    talkMsg = '';
+    talk.text = '';
+    sfxc('page');
+    renderTalkPanel();
+    updateHud();
+    return true;
+  }
+  function doCaravanTrade(c, good, buying) {
+    const it = ITEMS[good];
+    if (!c || !c.alive || !it || it.type !== 'good' || !TRADE_RULES.goods.includes(good)) return false;
+    if (buying) {
+      const price = caravanSellPrice(good);
+      if ((c.goods[good] || 0) <= 0) { talkSay('The caravan has none of that left.'); return false; }
+      if (army.gold < price) { talkSay(`Not enough gold. ${it.name} costs ${price} gold.`); return false; }
+      army.gold -= price;
+      c.goods[good] -= 1;
+      c.gold += price;
+      addItem(good, 1);
+      talkSay(`Bought 1 ${it.name} from the ${c.factionDef.short} caravan for ${price} gold.`);
+    } else {
+      if (itemQty(good) <= 0) return false;
+      const price = caravanBuyPrice(good);
+      if (c.gold < price) { talkSay(`The caravan does not have enough gold. It has ${c.gold} gold.`); return false; }
+      removeItem(good, 1);
+      army.gold += price;
+      c.gold -= price;
+      c.goods[good] = (c.goods[good] || 0) + 1;
+      talkSay(`Sold 1 ${it.name} to the ${c.factionDef.short} caravan for ${price} gold.`);
+    }
+    sfxc('coin');
+    save();
+    renderTalkPanel();
+    updateHud();
+    return true;
+  }
+  function doCaravanEscort(c) {
+    if (!c || !c.alive) return false;
+    const dest = c.destId ? byId.get(c.destId) : null;
+    if (!dest) { talkSay('The caravan has no road ahead.'); return false; }
+    if (atWarWithGrey(c.faction)) { talkSay(`You are at war with ${c.factionDef.short}. They will not ride under your guard.`); return false; }
+    if (c.escort) { talkSay('You already escort this caravan.'); return false; }
+    if (!c.escortReward) c.escortReward = randInt(CARAVAN_RULES.escortPayMin, CARAVAN_RULES.escortPayMax);
+    c.escort = true;
+    syncCaravanVisual(c);
+    talkSay(`You will escort the ${c.factionDef.short} caravan to ${dest.name}. Stay within ${CARAVAN_RULES.escortRange} of it when it arrives to earn ${c.escortReward} gold.`);
+    sfxc('good');
+    save();
+    renderTalkPanel();
+    updateHud();
+    return true;
+  }
+  function doRobCaravan(c) {
+    if (!c || !c.alive) return false;
+    const F = c.factionDef;
+    const gold = c.gold || 0;
+    c.gold = 0;
+    const taken = [];
+    for (const g of TRADE_RULES.goods) {
+      const n = c.goods[g] || 0;
+      if (n > 0) {
+        addItem(g, n);
+        taken.push(`${n} ${ITEMS[g].name}`);
+        c.goods[g] = 0;
+      }
+    }
+    army.gold += gold;
+    c.escort = false;
+    c.escortReward = 0;
+    syncCaravanVisual(c);
+    const note = bumpRelation(c.faction, -CARAVAN_RULES.robFavourLoss);
+    const msg = `You robbed the ${F.short} caravan: ${gold} gold${taken.length ? ` and ${taken.join(', ')}` : ''}. Favour with ${F.short} is now ${dip[c.faction].relation} (-${CARAVAN_RULES.robFavourLoss}).${note}`;
+    sfxc('warn');
+    closeTalk();
+    showToast(msg);
+    pendingReport = msg;
+    lastReport = pendingReport;
+    save();
+    updateHud();
+    return true;
+  }
+  // Run a caravan button: 'buy', 'sell', 'escort' or 'rob'.
+  function caravanAction(action, good) {
+    const c = caravans.find((x) => x.id === talk.caravanId);
+    if (!c || !c.alive) return false;
+    if (action === 'buy') return doCaravanTrade(c, good, true);
+    if (action === 'sell') return doCaravanTrade(c, good, false);
+    if (action === 'escort') return doCaravanEscort(c);
+    if (action === 'rob') return doRobCaravan(c);
+    return false;
   }
   function renderTalkPanel() {
     const el = $('talk-panel');
@@ -5196,6 +5781,47 @@ export function createCampaign(opts = {}) {
     const $tx = $('talk-text');
     const $ac = $('talk-actions');
     const $st = $('talk-status');
+    if (talk.mode === 'caravan') {
+      const c = caravans.find((x) => x.id === talk.caravanId);
+      if (!c || !c.alive) { talk.open = false; el.classList.add('hidden'); showTalkModel(null); return; }
+      showTalkModel(null);
+      const F = c.factionDef;
+      const dest = c.destId ? byId.get(c.destId) : null;
+      const R = CARAVAN_RULES;
+      $eb.textContent = `${F.name} · merchant caravan`;
+      $nm.textContent = c.name;
+      $tx.textContent = `${c.name} rolls along the road with goods to sell and gold to buy more. You may trade, escort the caravan to ${dest ? dest.name : 'its next town'} for a fee, or rob it. Robbing a caravan costs ${R.robFavourLoss} favour with ${F.short}.`;
+      let html = '<div class="town-row"><span class="town-row-label">Buy from caravan</span>';
+      for (const g of TRADE_RULES.goods) {
+        const it = ITEMS[g];
+        if (!it) continue;
+        const price = caravanSellPrice(g);
+        const qty = c.goods[g] || 0;
+        html += `<button class="act-btn" type="button" data-talk="buy" data-good="${g}"${army.gold < price || qty <= 0 ? ' disabled' : ''}>${it.name} <em>${price} gold · ${qty} left${itemQty(g) > 0 ? ` · you have ${itemQty(g)}` : ''}</em></button>`;
+      }
+      html += '</div>';
+      html += '<div class="town-row"><span class="town-row-label">Sell to caravan</span>';
+      let anySell = false;
+      for (const g of TRADE_RULES.goods) {
+        const have = itemQty(g);
+        if (have <= 0) continue;
+        anySell = true;
+        const price = caravanBuyPrice(g);
+        html += `<button class="act-btn" type="button" data-talk="sell" data-good="${g}"${c.gold < price ? ' disabled' : ''}>${ITEMS[g].name} ×${have} <em>${price} gold each · caravan gold ${c.gold}</em></button>`;
+      }
+      if (!anySell) html += '<span class="contract-text">You carry no trade goods to sell.</span>';
+      html += '</div><div class="town-row">';
+      if (c.escort) {
+        html += `<button class="act-btn" type="button" disabled>Escorting to ${dest ? dest.name : 'town'} <em>${c.escortReward} gold on arrival</em></button>`;
+      } else if (dest && !atWarWithGrey(c.faction)) {
+        html += `<button class="act-btn" type="button" data-talk="escort">Escort to ${dest.name} <em>${c.escortReward} gold · stay close on arrival</em></button>`;
+      }
+      html += `<button class="act-btn war" type="button" data-talk="rob">Rob the caravan <em>${c.gold} gold and goods · -${R.robFavourLoss} favour with ${F.short}</em></button>`;
+      html += '</div>';
+      $ac.innerHTML = html;
+      $st.textContent = talkMsg;
+      return;
+    }
     if (talk.mode === 'meet') {
       const ep = enemyParties.find((e) => e.id === talk.partyId);
       if (!ep || !ep.alive) { talk.open = false; el.classList.add('hidden'); showTalkModel(null); return; }
@@ -5256,9 +5882,13 @@ export function createCampaign(opts = {}) {
     $ac.innerHTML = html;
     $st.textContent = talkMsg;
   }
-  // Run a talk-panel button: 'open', 'attack', 'bye', or a conversation choice.
-  function doTalk(action) {
+  // Run a talk-panel button: 'open', 'attack', 'bye', a caravan choice, or a talk choice.
+  function doTalk(action, data = {}) {
     if (!talk.open) return false;
+    if (talk.mode === 'caravan') {
+      if (action === 'bye') return closeTalk();
+      return caravanAction(action, data && data.good);
+    }
     if (action === 'open') {
       const ep = enemyParties.find((e) => e.id === talk.partyId);
       if (!ep) return false;
@@ -6719,6 +7349,7 @@ export function createCampaign(opts = {}) {
       const round = clamp(Math.floor(fight.round || 1), 1, rounds);
       const place = p ? p.name : 'the town';
       const grand = !!fight.grand;
+      const foreign = !!(p && p.owner !== PLAYER_FACTION);
       const prize = fight.prize || (grand ? GRAND_TOURNAMENT.prize : TOURNAMENT_PRIZE);
       // The feast follows the last round of a grand tournament, win or lose.
       const startFeast = () => {
@@ -6742,10 +7373,18 @@ export function createCampaign(opts = {}) {
           tournament = null;
           if (grand) startFeast();
           const xp = xpRow(grand ? 100 : 60);
-          report = `You won the ${grand ? 'grand ' : ''}tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`;
-          rows.push({ label: 'Tournament', value: `Champion of ${place}` });
-          rows.push({ label: 'Prize', value: `${prize} gold` });
-          if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
+          if (foreign) {
+            const note = bumpRelation(p.owner, RIVAL_EVENT_RULES.tournamentFavour);
+            report = `You won the tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold. ${p.factionDef.leader} honours you before the crowd; favour with ${p.factionDef.short} is now ${dip[p.owner].relation} (+${RIVAL_EVENT_RULES.tournamentFavour}).${note}`;
+            rows.push({ label: 'Tournament', value: `Champion of ${place}` });
+            rows.push({ label: 'Prize', value: `${prize} gold` });
+            rows.push({ label: 'Favour', value: `${p.factionDef.short}: +${RIVAL_EVENT_RULES.tournamentFavour}` });
+          } else {
+            report = `You won the ${grand ? 'grand ' : ''}tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`;
+            rows.push({ label: 'Tournament', value: `Champion of ${place}` });
+            rows.push({ label: 'Prize', value: `${prize} gold` });
+            if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
+          }
           rows.push(xp);
           sfxc('coin');
         }
@@ -6753,7 +7392,9 @@ export function createCampaign(opts = {}) {
       } else {
         tournament = null;
         if (grand) startFeast();
-        report = `You were knocked out in round ${round} of the ${grand ? 'grand ' : ''}tournament at ${place}. The entry fee is lost.${feastNote()}`;
+        report = foreign
+          ? `You were knocked out in round ${round} of the tournament at ${place}. The entry fee is lost.`
+          : `You were knocked out in round ${round} of the ${grand ? 'grand ' : ''}tournament at ${place}. The entry fee is lost.${feastNote()}`;
         rows.push({ label: 'Tournament', value: `Out in round ${round} of ${rounds}` });
         if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
         if (p) atTown = p;
@@ -6918,13 +7559,37 @@ export function createCampaign(opts = {}) {
     const grand = !!tournament.grand;
     const fight = {
       type: 'tournament', placeId: p.id, placeName: p.name, round: tournament.round,
-      rounds: tournament.rounds || TOURNAMENT_ROUNDS, foeFaction: 'atland',
+      rounds: tournament.rounds || TOURNAMENT_ROUNDS, foeFaction: tournament.foreign || 'atland',
       prize: tournament.prize || TOURNAMENT_PRIZE, grand,
       guests: grand && tournament.guests ? [...tournament.guests] : [],
     };
     sfxc('horn');
     exit();
     opts.onBattle(fight);
+    return true;
+  }
+  // Enter a tournament held at a rival capital while at peace. Three rounds in the
+  // fighting pit; the champion takes the prize and favour with the host kingdom.
+  function doEnterRivalTournament() {
+    const p = openPanelFor;
+    if (!p || p.owner === PLAYER_FACTION) return false;
+    const ev = rivalEventAt(p);
+    const R = RIVAL_EVENT_RULES;
+    if (!ev || ev.kind !== 'tournament') { townSay('No tournament is being held here.'); return false; }
+    if (atWarWithGrey(p.owner)) { townSay(`You are at war with ${p.factionDef.short}.`); return false; }
+    if (tournament) {
+      const other = byId.get(tournament.placeId);
+      townSay(`A tournament is already under way at ${other ? other.name : 'another town'}.`);
+      return false;
+    }
+    if (army.gold < R.tournamentEntry) { townSay(`The entry fee is ${R.tournamentEntry} gold. You have ${army.gold}.`); return false; }
+    army.gold -= R.tournamentEntry;
+    tournament = { placeId: p.id, round: 1, grand: false, rounds: R.tournamentRounds, prize: R.tournamentPrize, guests: [], foreign: p.owner };
+    townSay(`You enter the tournament at ${p.name}! Entry ${R.tournamentEntry} gold is paid. ${R.tournamentRounds} rounds in the fighting pit; the champion wins ${R.tournamentPrize} gold and +${R.tournamentFavour} favour with ${p.factionDef.short}.`);
+    sfxc('horn');
+    save();
+    renderTownPanel();
+    updateHud();
     return true;
   }
   // Grant any settlement you own, village or city, to a lord, or take it back. A granted
@@ -7125,6 +7790,31 @@ export function createCampaign(opts = {}) {
         }
       }
     }
+    // 3d. Town projects: work moves on, and finished mills send grain to your party each day.
+    for (const p of places) {
+      if (!p.build) continue;
+      p.build.daysLeft -= 1;
+      if (p.build.daysLeft <= 0) {
+        const id = p.build.id;
+        const P = PROJECT_RULES[id];
+        if (P) {
+          if (!p.projects) p.projects = {};
+          p.projects[id] = true;
+          if (p.owner === PLAYER_FACTION) parts.push(`${P.name} finished in ${p.name}.`);
+        }
+        p.build = null;
+      }
+    }
+    const mills = places.filter((p) => p.owner === PLAYER_FACTION && p.projects && p.projects.mill);
+    if (mills.length) {
+      for (const p of mills) {
+        const have = army.foodStock.grain || 0;
+        if (have === 0) army.foodAge.grain = 0;
+        army.foodStock.grain = have + PROJECT_RULES.mill.grainPerDay;
+      }
+      parts.push(`Your ${mills.length === 1 ? 'mill' : 'mills'} at ${mills.map((p) => p.name).join(', ')} ${mills.length === 1 ? 'sends' : 'send'} ${mills.length * PROJECT_RULES.mill.grainPerDay} grain to your party.`);
+    }
+    driftGoodPrices();
     // 4. Food: each kind you carry ages and may spoil; then the troops eat the kind that
     // spoils soonest first.
     const spoiled = spoilFood();
@@ -7179,6 +7869,9 @@ export function createCampaign(opts = {}) {
     // 7a0. The rival kingdoms deal with each other: favour, wars and alliances.
     const rivalNotes = updateRivalDiplomacy();
     if (rivalNotes.length) parts.push(rivalNotes.join(' '));
+    // 7a0b. Rival kingdoms at peace hold tournaments and feasts in their capitals.
+    const eventNotes = updateRivalEvents();
+    if (eventNotes.length) parts.push(eventNotes.join(' '));
     // 7a. A rival king at low favour may try to break the peace by raiding a village.
     const kingNotes = kingRaidAttempts();
     if (kingNotes.length) parts.push(kingNotes.join(' '));
@@ -7228,6 +7921,7 @@ export function createCampaign(opts = {}) {
     // Warbands ride the map and time passes even while the player stands still.
     updateEnemyParties(dt);
     updateAllyParties(dt);
+    updateCaravans(dt);
     resolveRivalClashes();
     updateWarbandVisibility();
 
@@ -7375,8 +8069,17 @@ export function createCampaign(opts = {}) {
         nearD = d;
       }
     }
+    for (const c of caravans) {
+      if (!c.alive) continue;
+      const d = Math.hypot(hit.x - c.x, hit.z - c.z);
+      if (d <= 3.4 && d < nearD) {
+        near = c;
+        nearD = d;
+      }
+    }
     if (near) {
-      if (near.ally) openOrders(near);
+      if (near.caravan) openCaravan(near);
+      else if (near.ally) openOrders(near);
       else openMeetParty(near);
       return;
     }
@@ -7549,7 +8252,7 @@ export function createCampaign(opts = {}) {
     $talkActions.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-talk]');
       if (!btn || btn.disabled || !talk.open) return;
-      doTalk(btn.dataset.talk);
+      doTalk(btn.dataset.talk, btn.dataset);
     });
   }
   const talkCloseBtn = $('talk-close-btn');
@@ -7580,6 +8283,8 @@ export function createCampaign(opts = {}) {
     else if (act === 'food') doBuyFood(btn.dataset.food);
     else if (act === 'buy') doBuyItem(btn.dataset.item);
     else if (act === 'sell') doSellGood(btn.dataset.item);
+    else if (act === 'buy-good') doBuyGood(btn.dataset.item);
+    else if (act === 'build-project') doBuildProject(btn.dataset.project);
     else if (act === 'sell-prisoners') doSellPrisoners();
     else if (act === 'ransom-lord') doRansomLord(btn.dataset.lord);
     else if (act === 'imprison') doImprison(btn.dataset.lord);
@@ -7588,6 +8293,7 @@ export function createCampaign(opts = {}) {
     else if (act === 'siege-cancel') doCancelSiege();
     else if (act === 'tournament') doStartTournament();
     else if (act === 'tournament-fight') doTournamentFight();
+    else if (act === 'rival-tournament') doEnterRivalTournament();
     else if (act === 'grand') doStartGrandTournament();
     else if (act === 'feast-end') doEndFeast();
     else if (act === 'talk') openTalk(btn.dataset.char, btn.dataset.ctx || 'court');
@@ -7837,6 +8543,10 @@ export function createCampaign(opts = {}) {
         lord: p.lord || null,
         offers: (p.offers || []).map((c) => ({ ...c })),
         dungeon: [...dungeonOf(p)],
+        projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, true])),
+        build: p.build ? { ...p.build } : null,
+        prices: { ...(p.prices || {}) },
+        goodPrices: Object.fromEntries(TRADE_RULES.goods.map((g) => [g, { buy: goodBuyPriceAt(p, g), sell: goodSellPriceAt(p, g) }])),
       })),
       partyStrength: +playerStrength().toFixed(1),
       contracts: {
@@ -7865,7 +8575,14 @@ export function createCampaign(opts = {}) {
         ? { ...tournament, rounds: tournament.rounds || TOURNAMENT_ROUNDS, prize: tournament.prize || TOURNAMENT_PRIZE, guests: tournament.guests ? [...tournament.guests] : [] }
         : null,
       feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
-      talk: talk.open ? { mode: talk.mode, partyId: talk.partyId, charId: talk.charId, context: talk.context, text: talkMsg, reply: talk.text || '' } : null,
+      rivalEvents: Object.fromEntries(DIP_FACTIONS.map((f) => [f, rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null])),
+      caravans: caravans.map((c) => ({
+        id: c.id, name: c.name, faction: c.faction, x: +c.x.toFixed(2), z: +c.z.toFixed(2), alive: c.alive,
+        destId: c.destId, destName: (byId.get(c.destId) || {}).name || null,
+        escort: c.escort, escortReward: c.escortReward, gold: c.gold, goods: { ...c.goods },
+        speed: c.speed, talkOpen: talk.open && talk.mode === 'caravan' && talk.caravanId === c.id,
+      })),
+      talk: talk.open ? { mode: talk.mode, partyId: talk.partyId, charId: talk.charId, caravanId: talk.caravanId || null, context: talk.context, text: talkMsg, reply: talk.text || '' } : null,
       talkModel: (talkPreview && talkPreview.id) || null,
       siege: siegeOp ? { ...siegeOp, name: SIEGE_METHODS[siegeOp.method].name } : null,
       diplomacyOpen,
@@ -7970,6 +8687,11 @@ export function createCampaign(opts = {}) {
     buyFood: doBuyFood,
     buyItem: doBuyItem,
     sellGood: doSellGood,
+    buyGood: doBuyGood,
+    buildProject: doBuildProject,
+    enterRivalTournament: doEnterRivalTournament,
+    openCaravan: (idOrObj) => openCaravan(idOrObj),
+    caravanAction,
     station: doStation,
     withdraw: doWithdraw,
     sellPrisoners: doSellPrisoners,
@@ -8098,6 +8820,46 @@ export function createCampaign(opts = {}) {
     },
     // Test helper: run one day of rival-to-rival diplomacy at once.
     stepRivalDiplomacy: () => updateRivalDiplomacy(),
+    // Test helper: schedule (or clear) a rival tournament or feast at once.
+    setRivalEvent: (f, patch) => {
+      if (!DIP_FACTIONS.includes(f)) return null;
+      if (patch === null) {
+        rivalEvents[f] = null;
+        if (tournament && tournament.foreign === f) tournament = null;
+        refreshPanels();
+        save();
+        return null;
+      }
+      const p = patch || {};
+      const kind = p.kind === 'feast' ? 'feast' : 'tournament';
+      const ev = scheduleRivalEvent(f, kind, typeof p.startDay === 'number' ? Math.floor(p.startDay) : day);
+      if (ev && typeof p.endDay === 'number') ev.endDay = Math.floor(p.endDay);
+      refreshPanels();
+      save();
+      return rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null;
+    },
+    // Test helper: move a caravan, or set its stock, gold, destination or escort.
+    warpCaravan: (id, x, z) => {
+      const c = caravans.find((q) => q.id === id);
+      if (!c) return false;
+      c.x = clamp(x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+      c.z = clamp(z, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+      syncCaravanVisual(c);
+      return true;
+    },
+    setCaravan: (id, patch) => {
+      const c = caravans.find((q) => q.id === id);
+      if (!c || !patch) return null;
+      if (patch.goods && typeof patch.goods === 'object') {
+        for (const g of TRADE_RULES.goods) if (typeof patch.goods[g] === 'number') c.goods[g] = Math.max(0, Math.floor(patch.goods[g]));
+      }
+      if (typeof patch.gold === 'number') c.gold = Math.max(0, Math.floor(patch.gold));
+      if (patch.destId && byId.get(patch.destId)) c.destId = patch.destId;
+      if (typeof patch.escort === 'boolean') c.escort = patch.escort;
+      if (typeof patch.escortReward === 'number') c.escortReward = Math.max(0, Math.floor(patch.escortReward));
+      syncCaravanVisual(c);
+      return { id: c.id, x: +c.x.toFixed(2), z: +c.z.toFixed(2), destId: c.destId, escort: c.escort, escortReward: c.escortReward, gold: c.gold, goods: { ...c.goods }, alive: c.alive };
+    },
     // Test helper: pass whole days at once, with all daily events.
     advanceDays: (n = 1) => {
       const count = Math.max(1, Math.min(60, Math.floor(n)));
