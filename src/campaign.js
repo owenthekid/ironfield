@@ -3687,31 +3687,38 @@ export function createCampaign(opts = {}) {
     const msg = `${ep.name} robbed the ${F.short} caravan: ${gold} gold${taken.length ? ` and ${taken.join(', ')}` : ''}. They carry the loot back to their camp.`;
     outlawReport(msg, !!ep.seen, 'warn');
   }
-  // An outlaw band raids a village. Its militia fights back when it is strong enough.
+  // An outlaw band raids a village of any kingdom. Its militia fights back: a weak militia
+  // cannot stop the raid, a strong one makes the band pay in blood for every raid.
   function outlawRaidVillage(ep, v) {
     const R = OUTLAW_RULES;
     const defenders = garrisonTotal(v);
     const defStr = troopStrength(garrisonTroops(v));
+    const bandStr = warbandStrength(ep);
+    const ownerF = FACTIONS[v.owner] || fallbackFaction;
+    const place = v.owner === PLAYER_FACTION ? v.name : `${v.name}, a village of ${ownerF.short}`;
     ep.raidId = null;
     ep.targetId = null;
     let msg;
     let cue;
-    if (defenders > 0 && warbandStrength(ep) < defStr * R.raidNeed) {
-      const loss = Math.min(Math.max(0, enemyTotal(ep) - 1), Math.max(1, Math.ceil(enemyTotal(ep) * 0.3)));
+    if (defenders > 0 && bandStr < defStr * R.raidMinShare) {
+      // The militia is far too strong: they beat the band back.
+      const loss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(enemyTotal(ep) * R.raidHardLossShare)));
       ep.troops = loseFromTroops(ep.troops, loss);
       ep.lastRaidId = v.id;
       ep.readyDay = day + 1;
       msg = `${v.name}'s militia drove off ${ep.name}!`;
       cue = 'good';
     } else {
-      const loss = Math.min(Math.max(0, enemyTotal(ep) - 1), Math.max(1, Math.ceil(enemyTotal(ep) * R.raidLossShare)));
+      // The band falls on the village. A stronger militia makes the fight costly.
+      const share = defenders > 0 && bandStr < defStr * R.raidNeed ? R.raidHardLossShare : R.raidLossShare;
+      const loss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(enemyTotal(ep) * share)));
       ep.troops = loseFromTroops(ep.troops, loss);
       v.raidedDay = day;
       v.garrison = zeroGarrison();
       ep.lastRaidId = v.id;
       const gold = randInt(R.raidGoldMin, R.raidGoldMax);
       ep.plunder = Math.min(R.plunderMax, (ep.plunder || 0) + gold);
-      msg = `${ep.name} raided ${v.name}! The village pays no tax until it recovers.`;
+      msg = `${ep.name} raided ${place}! The village pays no tax until it recovers.`;
       cue = 'warn';
     }
     if (enemyTotal(ep) <= 0) scatterWarband(ep);
@@ -3719,8 +3726,9 @@ export function createCampaign(opts = {}) {
     updateLabelStates();
     outlawReport(msg, !!ep.seen || v.owner === PLAYER_FACTION, cue);
   }
-  // Move one outlaw band for a tick: hunt the player when stronger, rob a caravan when one
-  // is in reach, raid a village it can beat, otherwise hold its camp.
+  // Move one outlaw band for a tick: hunt the player when stronger, ride down the nearest
+  // caravan in sight, raid the nearest village its band can take in any kingdom (choosing
+  // another kingdom than its last raid when it can), otherwise hold its camp.
   function updateOutlawParty(ep, dt) {
     const R = OUTLAW_RULES;
     ep.speedNow = 0;
@@ -3743,10 +3751,11 @@ export function createCampaign(opts = {}) {
       }
     }
     if (ep.state === 'hunt' || ep.state === 'flee') ep.state = 'march';
-    // 1. A caravan in reach: ride it down and rob it, once a day.
+    // 1. A caravan in sight (every caravan belongs to a rival kingdom): ride it down and
+    // rob it, once a day.
     if (ep.lastRobDay !== day) {
       let c = null;
-      let cd = R.robRange;
+      let cd = R.robSeekRange;
       for (const cv of caravans) {
         if (!cv.alive) continue;
         const d = Math.hypot(cv.x - ep.x, cv.z - ep.z);
@@ -3764,21 +3773,34 @@ export function createCampaign(opts = {}) {
         return;
       }
     }
-    // 2. A village whose militia the band can beat.
+    // 2. A village of any kingdom whose militia the band can take on.
+    const canRaid = enemyTotal(ep) >= R.minRaidMen;
     let v = ep.raidId ? byId.get(ep.raidId) : null;
-    if (v && (v.kind !== 'village' || isRaided(v) || warbandStrength(ep) < troopStrength(garrisonTroops(v)) * R.raidNeed)) v = null;
-    if (!v) {
+    if (v && (!canRaid || v.kind !== 'village' || isRaided(v) ||
+      warbandStrength(ep) < troopStrength(garrisonTroops(v)) * R.raidMinShare)) v = null;
+    if (!v && canRaid) {
       ep.raidId = null;
-      let bd = R.raidRange;
+      const lastOwned = ep.lastRaidId && byId.get(ep.lastRaidId) ? byId.get(ep.lastRaidId).owner : null;
+      let near = null;
+      let nearD = Infinity;
+      let other = null;
+      let otherD = Infinity;
       for (const q of places) {
         if (q.kind !== 'village' || isRaided(q) || q.id === ep.lastRaidId) continue;
-        if (warbandStrength(ep) < troopStrength(garrisonTroops(q)) * R.raidNeed) continue;
+        if (warbandStrength(ep) < troopStrength(garrisonTroops(q)) * R.raidMinShare) continue;
         const d = Math.hypot(q.x - ep.x, q.z - ep.z);
-        if (d < bd) {
-          bd = d;
-          v = q;
+        if (d > R.raidSeekRange) continue;
+        if (d < nearD) {
+          nearD = d;
+          near = q;
+        }
+        // A village of another kingdom than the last one raided comes first.
+        if (q.owner !== lastOwned && d < otherD) {
+          otherD = d;
+          other = q;
         }
       }
+      v = other || near;
       if (v) ep.raidId = v.id;
     }
     if (v) {
@@ -6867,7 +6889,7 @@ export function createCampaign(opts = {}) {
         const plunder = Math.min(OUTLAW_RULES.plunderMax, Math.max(0, ep.plunder || 0));
         $eb.textContent = `Outlaw band · ${enemyTotal(ep)} men`;
         $nm.textContent = ep.name;
-        $tx.textContent = `${ep.name} rides under no king's banner. They rob caravans and villages on the roads.` +
+        $tx.textContent = `${ep.name} rides under no king's banner. They rob caravans and raid villages in every kingdom.` +
           (plunder > 0 ? ` They carry about ${plunder} gold in stolen plunder.` : '') +
           ' They are enemies of every kingdom, so you can draw steel without starting a war. Beat them for their loot and their bounty, or leave them be.';
         $ac.innerHTML = '<div class="town-row">' +
@@ -9040,6 +9062,29 @@ export function createCampaign(opts = {}) {
       for (let i = 0; i < add; i += 1) ep.troops[mix[i % mix.length]] += 1;
       syncEnemyVisual(ep);
     }
+    // 3d. Outlaw bands gather new deserters each day, up to their starting size, so they
+    // stay a threat to every kingdom.
+    for (const ep of enemyParties) {
+      if (!ep.alive || ep.role !== 'outlaw') continue;
+      const start = ep.defTroops || {};
+      const startTotal = (start.foot || 0) + (start.archer || 0) + (start.rider || 0);
+      const add = Math.min(OUTLAW_RULES.growPerDay, Math.max(0, startTotal - enemyTotal(ep)));
+      if (add <= 0) continue;
+      for (let i = 0; i < add; i += 1) {
+        let best = null;
+        let bestNeed = 0;
+        for (const k of ['foot', 'archer', 'rider']) {
+          const need = (start[k] || 0) - (ep.troops[k] || 0);
+          if (need > bestNeed) {
+            bestNeed = need;
+            best = k;
+          }
+        }
+        if (!best) break;
+        ep.troops[best] = (ep.troops[best] || 0) + 1;
+      }
+      syncEnemyVisual(ep);
+    }
     for (const ap of allyParties) {
       const fiefs = fiefsOf(ap.id);
       if (!fiefs.length) continue;
@@ -10251,6 +10296,7 @@ export function createCampaign(opts = {}) {
       if (typeof patch.plunder === 'number') w.plunder = clamp(Math.floor(patch.plunder), 0, OUTLAW_RULES.plunderMax);
       if (typeof patch.readyDay === 'number') w.readyDay = Math.max(1, Math.floor(patch.readyDay));
       if (typeof patch.lastRobDay === 'number') w.lastRobDay = Math.max(0, Math.floor(patch.lastRobDay));
+      if (patch.raidId !== undefined) w.raidId = patch.raidId || null;
       updateWarbandVisibility();
       syncEnemyVisual(w);
       return { id: w.id, x: +w.x.toFixed(2), z: +w.z.toFixed(2), plunder: w.plunder || 0, readyDay: w.readyDay };

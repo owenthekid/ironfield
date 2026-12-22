@@ -302,18 +302,22 @@ export const LORD_RANSOM = {
 // whose militia they can beat, then ride back to camp with their plunder.
 export const OUTLAW_RULES = {
   respawnDays: 3, // days a beaten band needs to gather again
-  robRange: 42, // a band rides at a caravan this close
+  robSeekRange: 200, // a band rides at the nearest caravan this close
   robReach: 3.4, // this close it robs the caravan
   robGoldMin: 20,
   robGoldMax: 45,
   robGoodsMin: 1,
   robGoodsMax: 2,
   plunderMax: 80, // stolen gold a band may carry; you take it as loot when you beat the band
-  raidRange: 34, // a band rides at a village this close when it can beat its militia
-  raidNeed: 0.9, // the band must have this share of the militia's strength to raid
+  raidSeekRange: 680, // a band rides at the nearest village this close, in any kingdom
+  raidNeed: 0.9, // this share of the militia's strength means a clean raid (few losses)
+  raidMinShare: 0.35, // below this share of the militia's strength the band will not attack
+  raidLossShare: 0.12, // share of the band lost in a clean raid
+  raidHardLossShare: 0.3, // share of the band lost when the militia is stronger than the band
   raidGoldMin: 12,
   raidGoldMax: 26,
-  raidLossShare: 0.12, // share of the band lost in a raid
+  growPerDay: 2, // new deserters who join an alive band each day, up to its starting size
+  minRaidMen: 3, // a band with fewer men stays low and does not raid
 };
 export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match your party, up to this many
 
