@@ -92,6 +92,14 @@ const STYLE_DEFS = {
     shield: 0x5c3a86, shieldTrim: 0xe6c15c, emblem: 0xf2c14e, crest: 0x7a4ba8, crest2: 0xf2c14e,
     legArmor: 0xb6a079, horn: 0xe8d7b0, mane: 0x3a2a1c, cloak: 0x4e2f73, barding: 0x4e2f73,
   },
+  // Outlaws: rough leather, patched brown cloth and dull steel. No kingdom colors.
+  outlaw: {
+    skins: [0xc4936b, 0xb07a54, 0xd3a887, 0x8f6243],
+    metal: 0x8b8f94, metalDark: 0x4a4744, trim: 0xb5aa96, gold: 0xb08d4a,
+    cloth: 0x6d5b45, clothDark: 0x2e2620, cloth2: 0x8a7356, pants: 0x2b2622, leather: 0x4b3425,
+    shield: 0x5a4a3a, shieldTrim: 0x9a8568, emblem: 0xcbb894, crest: 0x7a6248, crest2: 0xcbb894,
+    legArmor: 0x66605a, horn: 0xcdc4b2, mane: 0x2a221c, cloak: 0x5b4a39, barding: 0x5b4a39,
+  },
 };
 
 const styleCache = new Map();
@@ -134,6 +142,11 @@ const HORSE_DEFS = {
     { coat: 0x8d5c34, legs: 0x46301f },
     { coat: 0xa07d55, legs: 0x5b4530 },
     { coat: 0x7d5e3f, legs: 0x443224 },
+  ],
+  outlaw: [
+    { coat: 0x5a4636, legs: 0x2a1f18 },
+    { coat: 0x6e5a45, legs: 0x33271f },
+    { coat: 0x40382f, legs: 0x1e1a16 },
   ],
 };
 const horseCache = new Map();
@@ -217,6 +230,7 @@ function sleeveMat(faction, rank, st) {
   if (faction === 'grey') return rank >= 1 ? st.metalDark : st.clothDark;
   if (faction === 'atland') return rank >= 2 ? st.cloth : st.skin;
   if (faction === 'azarath') return rank >= 2 ? st.leather : st.skin;
+  if (faction === 'outlaw') return rank >= 1 ? st.leather : st.cloth;
   return st.cloth;
 }
 function bracerMat(faction, rank, st) {
@@ -253,6 +267,15 @@ function torsoSpecs(faction, rank, st, opts = {}) {
       S(G.box, st.metal, 0.14, 0.14, 0.05, 0, 0.1, 0.205),
       S(G.box, st.cloth, 0.2, 0.5, 0.035, 0, 0.36, 0.18),
       S(G.box, st.metalDark, 0.62, 0.1, 0.38, 0, 0.6, 0)
+    );
+  } else if (faction === 'outlaw') {
+    // Outlaws: a leather jerkin over patched cloth, with a rough belt and shoulder strap.
+    spec.push(
+      S(G.box, st.leather, 0.56, 0.6, 0.35, 0, 0.38, 0),
+      S(G.box, st.clothDark, 0.6, 0.3, 0.39, 0, 0.0, 0),
+      S(G.box, st.cloth, 0.61, 0.1, 0.39, 0, 0.1, 0),
+      S(G.box, st.metal, 0.1, 0.1, 0.05, 0, 0.1, 0.2),
+      S(G.box, st.cloth2, 0.16, 0.56, 0.035, -0.14, 0.4, 0.18, 0, 0, 0.5)
     );
   } else {
     spec.push(
@@ -321,6 +344,9 @@ function torsoSpecs(faction, rank, st, opts = {}) {
     );
   } else if (faction === 'azarath') {
     spec.push(S(G.box, top ? st.gold : st.emblem, es * 0.75, es * 1.15, 0.05, 0, 0.43, 0.205, 0, 0, Math.PI / 4));
+  } else if (faction === 'outlaw') {
+    // No kingdom crest: a plain leather patch over the heart.
+    spec.push(S(G.box, st.clothDark, es * 1.2, es * 1.2, 0.05, 0, 0.43, 0.205, 0, 0, Math.PI / 4));
   } else {
     spec.push(
       S(G.ico, top ? st.gold : st.emblem, es * 0.62, es * 0.62, 0.05, 0, 0.43, 0.205),
@@ -428,6 +454,20 @@ function headSpecs(faction, rank, st, outfit, opts = {}) {
         );
       }
     }
+  } else if (faction === 'outlaw') {
+    // Outlaws: rough hoods and caps in patched cloth, with a frayed tail at the back.
+    specs.push(
+      S(G.box, st.clothDark, 0.44 + rank * 0.015, 0.2 + rank * 0.02, 0.46 + rank * 0.015, 0, 0.99 + rank * 0.01, 0),
+      S(G.box, st.cloth2, 0.3, 0.14, 0.14, 0, 0.86, -0.24, 0.35),
+      S(G.box, st.leather, 0.445, 0.07, 0.465, 0, 1.01, 0)
+    );
+    if (rank >= 1) {
+      specs.push(
+        S(G.box, st.leather, 0.07, 0.18, 0.34, -0.21, 0.85, 0),
+        S(G.box, st.leather, 0.07, 0.18, 0.34, 0.21, 0.85, 0)
+      );
+    }
+    if (rank >= 2) specs.push(S(G.box, st.metal, 0.46, 0.06, 0.48, 0, 1.09, 0));
   } else {
     // Sahra: turbans at the lower ranks, pointed helms with plumes at the higher ranks.
     if (rank <= 1) {
@@ -495,6 +535,15 @@ function shieldSpecs(faction, rank, st) {
       S(G.box, st.emblem, 0.19 + rank * 0.02, 0.25 + rank * 0.02, 0.05, 0.15, -0.3, z + 0.07, 0, 0, 0.78),
       S(G.ico, rank >= 2 ? st.gold : st.shieldTrim, 0.1, 0.1, 0.07, 0.15, -0.3, z + 0.09, 0, 0, 0)
     );
+  } else if (faction === 'outlaw') {
+    // A rough round shield of hide and wood with an iron cross brace.
+    const r = 0.38 + rank * 0.015;
+    specs.push(
+      S(G.cyl, st.leather, r, 0.05, r, 0.15, -0.3, z + 0.01, Math.PI / 2, 0.2, 0),
+      S(G.cyl, st.shield, r * 0.82, 0.06, r * 0.82, 0.15, -0.3, z + 0.03, Math.PI / 2, 0.2, 0),
+      S(G.box, st.metal, 0.16, 0.06, 0.05, 0.15, -0.3, z + 0.065, 0, 0, 0.6),
+      S(G.box, st.metal, 0.16, 0.06, 0.05, 0.15, -0.3, z + 0.065, 0, 0, -0.6)
+    );
   } else {
     const r = 0.39 + rank * 0.015;
     specs.push(
@@ -512,10 +561,12 @@ function defaultFootWeapon(faction, rank) {
   if (faction === 'grey') return 'sword';
   if (faction === 'atland') return 'spear';
   if (faction === 'azarath') return rank >= 2 ? 'hammer' : 'axe';
+  if (faction === 'outlaw') return rank >= 2 ? 'axe' : 'sword';
   return rank >= 3 ? 'sword' : 'sword';
 }
 function defaultRiderWeapon(faction, rank) {
   if (faction === 'azarath') return rank >= 3 ? 'hammer' : 'axe';
+  if (faction === 'outlaw') return rank >= 1 ? 'sword' : 'axe';
   return rank >= 2 ? 'spear' : 'sword';
 }
 

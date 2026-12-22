@@ -49,6 +49,19 @@ export const FACTIONS = {
     flag: 'Purple field with a gold sun',
     emblem: 'sun',
   },
+  // Outlaws: bands of deserters and bandits who serve no king and fly no banner.
+  // They are not a kingdom in the Diplomacy panel and never make war or peace.
+  outlaw: {
+    name: 'Outlaws',
+    short: 'Outlaws',
+    leader: 'No king',
+    color: '#a07b4f', // brown
+    deep: '#33261b',
+    trait: 'None',
+    good: 'wool',
+    flag: 'A ragged brown banner with no crest',
+    emblem: 'none',
+  },
 };
 
 export const PLAYER_FACTION = 'grey';
@@ -254,7 +267,7 @@ export const CONTRACT_RULES = {
   offersPerTown: 3,
   daysMin: 5,
   daysMax: 8,
-  bounty: { raider: [70, 95], captain: [110, 145], lord: [190, 230] },
+  bounty: { outlaw: [50, 75], raider: [70, 95], captain: [110, 145], lord: [190, 230] },
   raid: [60, 95],
   deliverGoods: ['fish', 'ore', 'spice'], // goods taken from enemy villages
   deliverMin: 2,
@@ -282,6 +295,25 @@ export const LORD_RANSOM = {
   poseidus: 240, trigosi: 260, tariq: 260,
   nikos: 160, thaleia: 160, vasko: 160, drago: 160, rashid: 160, jamil: 160,
   'atland-raiders': 110, 'azarath-raiders': 110, 'sahra-raiders': 110,
+};
+
+// Outlaw warbands. They serve no king, so you can beat them for loot, experience and
+// town bounty gold without starting a war. They rob caravans on the roads and villages
+// whose militia they can beat, then ride back to camp with their plunder.
+export const OUTLAW_RULES = {
+  respawnDays: 3, // days a beaten band needs to gather again
+  robRange: 42, // a band rides at a caravan this close
+  robReach: 3.4, // this close it robs the caravan
+  robGoldMin: 20,
+  robGoldMax: 45,
+  robGoodsMin: 1,
+  robGoodsMax: 2,
+  plunderMax: 80, // stolen gold a band may carry; you take it as loot when you beat the band
+  raidRange: 34, // a band rides at a village this close when it can beat its militia
+  raidNeed: 0.9, // the band must have this share of the militia's strength to raid
+  raidGoldMin: 12,
+  raidGoldMax: 26,
+  raidLossShare: 0.12, // share of the band lost in a raid
 };
 export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match your party, up to this many
 
@@ -675,6 +707,15 @@ export const RIVAL_EVENT_RULES = {
 // The map is spread out wide. Settlement positions are multiplied by MAP_SPREAD, so the
 // roads, labels and war parties all move outward with the land.
 export const MAP_SPREAD = 1.6;
+
+// Outlaw bands and their camps. x and z are camp positions in base units, spread out by
+// MAP_SPREAD like the settlements. Each band has a chief who leads it in battle. Small
+// bands live off caravans; the Broken Banner is big enough to raid Grey villages too.
+export const OUTLAW_PARTIES = [
+  { id: 'blackwood-outlaws', name: 'Blackwood Outlaws', outlaw: true, faction: 'outlaw', role: 'outlaw', captain: 'Hooded Wat', captainHp: 100, speed: 4.5, x: -5, z: 170, troops: { foot: 5, archer: 3, rider: 1 } },
+  { id: 'broken-banner', name: 'The Broken Banner', outlaw: true, faction: 'outlaw', role: 'outlaw', captain: 'Sergeant Cul', captainHp: 115, speed: 4.3, x: 45, z: 185, troops: { foot: 7, archer: 3, rider: 4 } },
+  { id: 'sand-jackals', name: 'Sand Jackals', outlaw: true, faction: 'outlaw', role: 'outlaw', captain: 'Ressa the Knife', captainHp: 105, speed: 5.0, x: 505, z: -300, troops: { foot: 4, archer: 2, rider: 4 } },
+].map((o) => ({ ...o, x: Math.round(o.x * MAP_SPREAD), z: Math.round(o.z * MAP_SPREAD) }));
 
 // kind: 'town' has a keep and walls; 'village' is a small hamlet.
 // The four capitals have capital: true. The old villages are now walled cities.

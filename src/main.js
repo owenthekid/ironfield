@@ -4089,6 +4089,9 @@ window.__ironfield = {
   campaignMoveEnemy(id, x, z) {
     return campaign ? campaign.moveWarband(id, x, z) : false;
   },
+  campaignSetEnemy(id, patch) {
+    return campaign ? campaign.setEnemy(id, patch) : null;
+  },
   campaignForceSiege(partyId, placeId) {
     return campaign ? campaign.forceSiege(partyId, placeId) : false;
   },

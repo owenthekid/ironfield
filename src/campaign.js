@@ -15,6 +15,7 @@ import {
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
   COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
+  OUTLAW_PARTIES, OUTLAW_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -128,7 +129,7 @@ const MODEL_SCALE = 1.5; // map models and tokens are drawn this much bigger tha
 const UNIT_STRENGTH = { foot: 1, archer: 1.15, rider: 1.35 };
 // Share of the foe's strength a warband needs before it looks for a fight. An outmatched
 // warband keeps away from you; a stronger one rides at you and attacks.
-const BOLDNESS = { lord: 0.8, captain: 0.9, raider: 1.0, ally: 0.9 };
+const BOLDNESS = { lord: 0.8, captain: 0.9, raider: 1.0, outlaw: 0.95, ally: 0.9 };
 const HUNT_RANGE = 20; // a warband that wants a fight rides at you inside this range
 const AVOID_RANGE = 15; // an outmatched warband backs away from you inside this range
 const RIVAL_RANGE = 28; // rival warbands close in on each other inside this range
@@ -993,10 +994,12 @@ export function createCampaign(opts = {}) {
     const f = FACTIONS[def.faction] || fallbackFaction;
     const home = places.find((p) => p.capital && p.faction === def.faction) || places[0];
     const isLord = def.role === 'lord';
-    const leadsWarParty = isLord || def.role === 'captain';
+    const isOutlaw = def.role === 'outlaw';
+    const leadsWarParty = isLord || def.role === 'captain' || isOutlaw;
     // Each named leader rides his or her own model, shown once the party is on screen.
+    // Outlaws have no named model, so their horse carries a built-in rider in their colors.
     const cid = def.charId || partyCharId(def);
-    const model = makeMounted('red', { noRider: true, faction: def.faction, rank: isLord ? 3 : 2 });
+    const model = makeMounted('red', { noRider: !isOutlaw, faction: def.faction, rank: isLord ? 3 : 2 });
     model.root.scale.setScalar((leadsWarParty ? 1.9 : 1.6) * MODEL_SCALE);
     scene.add(model.root);
     const ring = new THREE.Mesh(
@@ -1010,9 +1013,9 @@ export function createCampaign(opts = {}) {
     labelEl.type = 'button';
     labelEl.className = `camp-label enemy-label${isAlly ? ' ally-label' : ''}`;
     labelEl.style.setProperty('--fcol', f.color);
-    labelEl.title = `${def.name} · ${f.name}`;
+    labelEl.title = isOutlaw ? `${def.name} · outlaw band` : `${def.name} · ${f.name}`;
     $labels.appendChild(labelEl);
-    const spot = homeSpot(def, home);
+    const spot = isOutlaw ? { x: def.x, z: def.z } : homeSpot(def, home);
     const wb = {
       ...def,
       baseName: def.name,
@@ -1032,7 +1035,7 @@ export function createCampaign(opts = {}) {
       yaw: 0,
       alive: true,
       executed: false,
-      state: isAlly ? 'march' : 'muster',
+      state: isAlly || isOutlaw ? 'march' : 'muster',
       readyDay: isAlly ? 1 : (isLord ? LORD_MUSTER_DAYS : (def.role === 'captain' ? 2 : 1)),
       respawnDay: 0,
       siegeDaysLeft: 0,
@@ -1043,6 +1046,10 @@ export function createCampaign(opts = {}) {
       siegeAidId: null, // a town your lord rides to besiege with you
       order: null, // a raid ordered by the player: { type: 'raid', placeId }
       lastRaidId: null,
+      campX: spot.x, // outlaws ride home to this camp
+      campZ: spot.z,
+      plunder: 0, // gold an outlaw band has stolen; you take it when you beat the band
+      lastRobDay: 0, // day the band last robbed a caravan
       speedNow: 0,
       phase: Math.random() * TAU,
       model,
@@ -1059,6 +1066,9 @@ export function createCampaign(opts = {}) {
     return wb;
   }
   const enemyParties = ENEMY_PARTIES.map((def) => makeWarband(def, false));
+  // Outlaw bands ride under no banner. They join the enemy war parties so that sight,
+  // encounters, battles and saves all treat them the same way on the map.
+  for (const def of OUTLAW_PARTIES) enemyParties.push(makeWarband(def, false));
   const allyParties = PLAYER_LORDS.map((def) => makeWarband(def, true));
   const warbands = () => enemyParties.concat(allyParties);
   // Put a warband leader's model on the saddle the first time the party is shown.
@@ -1282,7 +1292,7 @@ export function createCampaign(opts = {}) {
   function resetRivalDiplomacy() {
     const RD = RIVAL_DIPLOMACY_RULES;
     for (const k of Object.keys(rivalDip)) delete rivalDip[k];
-    const ids = Object.keys(FACTIONS).filter((f) => f !== PLAYER_FACTION);
+    const ids = DIP_FACTIONS.slice();
     for (let i = 0; i < ids.length; i += 1) {
       for (let j = i + 1; j < ids.length; j += 1) {
         const key = rivalKey(ids[i], ids[j]);
@@ -2050,6 +2060,7 @@ export function createCampaign(opts = {}) {
   }
   // Days before a beaten or captured warband rides out again.
   function respawnWait(ep) {
+    if (ep.role === 'outlaw') return OUTLAW_RULES.respawnDays;
     return ep.role === 'raider' ? 3 : 4;
   }
   // The name of the leader of a warband: a lord (king) or a captain.
@@ -2419,15 +2430,16 @@ export function createCampaign(opts = {}) {
       if (ep.baseCharId) ep.charId = ep.baseCharId;
       const home = places.find((p) => p.capital && p.faction === ep.faction) || places[0];
       const isLord = ep.role === 'lord';
-      const spot = homeSpot(ep, home);
+      const isOutlaw = ep.role === 'outlaw';
+      const spot = isOutlaw ? { x: ep.campX, z: ep.campZ } : homeSpot(ep, home);
       ep.troops = { ...ep.defTroops };
       ep.x = spot.x;
       ep.z = spot.z;
       ep.yaw = 0;
       ep.alive = true;
       ep.executed = false;
-      ep.state = ep.ally ? 'march' : 'muster';
-      ep.readyDay = ep.ally ? 1 : (isLord ? LORD_MUSTER_DAYS : (ep.role === 'captain' ? 2 : 1));
+      ep.state = ep.ally || isOutlaw ? 'march' : 'muster';
+      ep.readyDay = ep.ally ? 1 : (isOutlaw ? 1 : (isLord ? LORD_MUSTER_DAYS : (ep.role === 'captain' ? 2 : 1)));
       ep.respawnDay = 0;
       ep.siegeDaysLeft = 0;
       ep.targetId = null;
@@ -2438,6 +2450,8 @@ export function createCampaign(opts = {}) {
       ep.order = null;
       ep.rivalId = null;
       ep.lastRaidId = null;
+      ep.plunder = 0;
+      ep.lastRobDay = 0;
       ep.speedNow = 0;
       ep.seen = ep.ally;
       syncEnemyVisual(ep);
@@ -2618,7 +2632,8 @@ export function createCampaign(opts = {}) {
         enemies: enemyParties.map((ep) => ({
           id: ep.id, x: ep.x, z: ep.z, yaw: ep.yaw, alive: ep.alive, state: ep.state,
           respawnDay: ep.respawnDay, readyDay: ep.readyDay, siegeDaysLeft: ep.siegeDaysLeft,
-          targetId: ep.targetId, lastRaidId: ep.lastRaidId, aidId: ep.aidId || null, troops: { ...ep.troops },
+          targetId: ep.targetId, lastRaidId: ep.lastRaidId, raidId: ep.raidId || null, aidId: ep.aidId || null, troops: { ...ep.troops },
+          plunder: ep.plunder || 0, lastRobDay: ep.lastRobDay || 0,
           turned: !!ep.turned, executed: !!ep.executed, traitor: ep.traitorDef ? { ...ep.traitorDef, troops: { ...ep.traitorDef.troops } } : null,
         })),
         allies: allyParties.map((ap) => ({
@@ -2982,6 +2997,9 @@ export function createCampaign(opts = {}) {
       ep.siegeDaysLeft = se.siegeDaysLeft || 0;
       ep.targetId = se.targetId || null;
       ep.lastRaidId = se.lastRaidId || null;
+      ep.raidId = se.raidId || null;
+      ep.plunder = clamp(Math.floor(se.plunder || 0), 0, OUTLAW_RULES.plunderMax);
+      ep.lastRobDay = Math.max(0, Math.floor(se.lastRobDay || 0));
       const aidPlace = se.aidId ? byId.get(se.aidId) : null;
       ep.aidId = aidPlace && aidPlace.kind === 'town' ? aidPlace.id : null;
       // A kingdom at peace or allied with the Grey keeps no siege, hunt or aid duty.
@@ -3614,27 +3632,212 @@ export function createCampaign(opts = {}) {
     lastReport = pendingReport;
     save();
   }
+  // Append one line to the Summary for the day it happened. A day that already has an
+  // entry keeps it; a day with no news yet gets a new one.
+  function addChronicleNote(text) {
+    if (!text) return;
+    const last = chronicle[chronicle.length - 1];
+    if (last && last.day === day) {
+      if (last.items.length < 60) last.items.push(text);
+    } else {
+      addChronicleDay(day, [text]);
+    }
+    if (summaryOpen) renderSummaryPanel();
+  }
+  // Outlaw news: always write it to the Summary; tell the player only when the band was
+  // seen (or when it is one of your own villages that was raided).
+  function outlawReport(msg, seen, cue) {
+    addChronicleNote(msg);
+    if (seen) {
+      if (cue) sfxc(cue);
+      showToast(msg);
+      pendingReport = msg;
+      lastReport = pendingReport;
+    }
+    save();
+  }
+  // An outlaw band falls on a caravan and takes some of its gold and goods as plunder.
+  function outlawRobCaravan(ep, c) {
+    const R = OUTLAW_RULES;
+    const gold = Math.min(Math.max(0, c.gold || 0), randInt(R.robGoldMin, R.robGoldMax));
+    const taken = [];
+    let goodsLeft = randInt(R.robGoodsMin, R.robGoodsMax);
+    for (const g of TRADE_RULES.goods) {
+      if (goodsLeft <= 0) break;
+      const n = c.goods[g] || 0;
+      if (n <= 0 || Math.random() < 0.3) continue;
+      const take = Math.min(n, goodsLeft, randInt(1, R.robGoodsMax));
+      if (take <= 0) continue;
+      c.goods[g] = n - take;
+      goodsLeft -= take;
+      taken.push(`${take} ${ITEMS[g].name}`);
+    }
+    if (gold <= 0 && !taken.length) {
+      ep.lastRobDay = day;
+      ep.state = 'march';
+      return;
+    }
+    c.gold = Math.max(0, c.gold - gold);
+    ep.plunder = Math.min(R.plunderMax, (ep.plunder || 0) + gold);
+    ep.lastRobDay = day;
+    ep.state = 'march';
+    ep.targetId = null;
+    c.wait = Math.max(c.wait || 0, 2.4); // the caravan halts to gather itself
+    const F = c.factionDef || FACTIONS[c.faction] || fallbackFaction;
+    const msg = `${ep.name} robbed the ${F.short} caravan: ${gold} gold${taken.length ? ` and ${taken.join(', ')}` : ''}. They carry the loot back to their camp.`;
+    outlawReport(msg, !!ep.seen, 'warn');
+  }
+  // An outlaw band raids a village. Its militia fights back when it is strong enough.
+  function outlawRaidVillage(ep, v) {
+    const R = OUTLAW_RULES;
+    const defenders = garrisonTotal(v);
+    const defStr = troopStrength(garrisonTroops(v));
+    ep.raidId = null;
+    ep.targetId = null;
+    let msg;
+    let cue;
+    if (defenders > 0 && warbandStrength(ep) < defStr * R.raidNeed) {
+      const loss = Math.min(Math.max(0, enemyTotal(ep) - 1), Math.max(1, Math.ceil(enemyTotal(ep) * 0.3)));
+      ep.troops = loseFromTroops(ep.troops, loss);
+      ep.lastRaidId = v.id;
+      ep.readyDay = day + 1;
+      msg = `${v.name}'s militia drove off ${ep.name}!`;
+      cue = 'good';
+    } else {
+      const loss = Math.min(Math.max(0, enemyTotal(ep) - 1), Math.max(1, Math.ceil(enemyTotal(ep) * R.raidLossShare)));
+      ep.troops = loseFromTroops(ep.troops, loss);
+      v.raidedDay = day;
+      v.garrison = zeroGarrison();
+      ep.lastRaidId = v.id;
+      const gold = randInt(R.raidGoldMin, R.raidGoldMax);
+      ep.plunder = Math.min(R.plunderMax, (ep.plunder || 0) + gold);
+      msg = `${ep.name} raided ${v.name}! The village pays no tax until it recovers.`;
+      cue = 'warn';
+    }
+    if (enemyTotal(ep) <= 0) scatterWarband(ep);
+    syncEnemyVisual(ep);
+    updateLabelStates();
+    outlawReport(msg, !!ep.seen || v.owner === PLAYER_FACTION, cue);
+  }
+  // Move one outlaw band for a tick: hunt the player when stronger, rob a caravan when one
+  // is in reach, raid a village it can beat, otherwise hold its camp.
+  function updateOutlawParty(ep, dt) {
+    const R = OUTLAW_RULES;
+    ep.speedNow = 0;
+    if (day < ep.readyDay) return;
+    const dPlayer = Math.hypot(party.x - ep.x, party.z - ep.z);
+    if (healthyTroops() >= 1 && dPlayer <= HUNT_RANGE) {
+      if (wantsFight(ep, playerStrength())) {
+        ep.state = 'hunt';
+        ep.targetId = null;
+        ep.raidId = null;
+        moveEnemyToward(ep, party.x, party.z, ep.speed * 1.05, dt);
+        return;
+      }
+      if (dPlayer <= AVOID_RANGE) {
+        ep.state = 'flee';
+        ep.targetId = null;
+        ep.raidId = null;
+        backAwayFrom(ep, party, 14, ep.speed * 1.15, dt);
+        return;
+      }
+    }
+    if (ep.state === 'hunt' || ep.state === 'flee') ep.state = 'march';
+    // 1. A caravan in reach: ride it down and rob it, once a day.
+    if (ep.lastRobDay !== day) {
+      let c = null;
+      let cd = R.robRange;
+      for (const cv of caravans) {
+        if (!cv.alive) continue;
+        const d = Math.hypot(cv.x - ep.x, cv.z - ep.z);
+        if (d < cd) {
+          cd = d;
+          c = cv;
+        }
+      }
+      if (c) {
+        ep.state = 'rob';
+        ep.targetId = null;
+        ep.raidId = null;
+        if (cd <= R.robReach) outlawRobCaravan(ep, c);
+        else moveEnemyToward(ep, c.x, c.z, ep.speed * 1.05, dt);
+        return;
+      }
+    }
+    // 2. A village whose militia the band can beat.
+    let v = ep.raidId ? byId.get(ep.raidId) : null;
+    if (v && (v.kind !== 'village' || isRaided(v) || warbandStrength(ep) < troopStrength(garrisonTroops(v)) * R.raidNeed)) v = null;
+    if (!v) {
+      ep.raidId = null;
+      let bd = R.raidRange;
+      for (const q of places) {
+        if (q.kind !== 'village' || isRaided(q) || q.id === ep.lastRaidId) continue;
+        if (warbandStrength(ep) < troopStrength(garrisonTroops(q)) * R.raidNeed) continue;
+        const d = Math.hypot(q.x - ep.x, q.z - ep.z);
+        if (d < bd) {
+          bd = d;
+          v = q;
+        }
+      }
+      if (v) ep.raidId = v.id;
+    }
+    if (v) {
+      ep.state = 'march';
+      ep.targetId = null;
+      const d = Math.hypot(v.x - ep.x, v.z - ep.z);
+      if (d <= v.radius + 2.4) outlawRaidVillage(ep, v);
+      else moveEnemyToward(ep, v.x, v.z, ep.speed, dt);
+      return;
+    }
+    // 3. Nothing to take: hold the camp.
+    ep.state = 'muster';
+    ep.targetId = null;
+    if (Math.hypot(ep.campX - ep.x, ep.campZ - ep.z) > 2.2) moveEnemyToward(ep, ep.campX, ep.campZ, ep.speed * 0.75, dt);
+  }
   function updateEnemyParties(dt) {
     for (const ep of enemyParties) {
       ep.speedNow = 0;
       if (ep.executed) continue;
       if (!ep.alive) {
         if (day >= ep.respawnDay && !isImprisoned(ep.id)) {
-          const home = factionHome(ep.faction);
-          if (home) {
-            const spot = homeSpot(ep, home);
+          if (ep.role === 'outlaw') {
+            // A beaten band gathers again at its camp, with new men and empty pockets.
             ep.alive = true;
-            ep.troops = hostTroops(ep);
-            ep.x = spot.x;
-            ep.z = spot.z;
+            ep.troops = { ...ep.defTroops };
+            ep.x = ep.campX;
+            ep.z = ep.campZ;
             ep.yaw = 0;
-            ep.state = 'muster';
+            ep.state = 'march';
             ep.readyDay = day + 1;
-            ep.siegeDaysLeft = 0;
             ep.targetId = null;
+            ep.raidId = null;
+            ep.lastRaidId = null;
+            ep.plunder = 0;
+            ep.lastRobDay = 0;
             syncEnemyVisual(ep);
+          } else {
+            const home = factionHome(ep.faction);
+            if (home) {
+              const spot = homeSpot(ep, home);
+              ep.alive = true;
+              ep.troops = hostTroops(ep);
+              ep.x = spot.x;
+              ep.z = spot.z;
+              ep.yaw = 0;
+              ep.state = 'muster';
+              ep.readyDay = day + 1;
+              ep.siegeDaysLeft = 0;
+              ep.targetId = null;
+              syncEnemyVisual(ep);
+            }
           }
         }
+        continue;
+      }
+      // Outlaw bands follow their own rules: no kingdom, no sieges and no wars.
+      if (ep.role === 'outlaw') {
+        updateOutlawParty(ep, dt);
+        animateEnemy(ep, dt);
         continue;
       }
       if (ep.state === 'siege') {
@@ -3879,9 +4082,14 @@ export function createCampaign(opts = {}) {
     }
     syncEnemyVisual(lose);
     syncEnemyVisual(win);
-    const msg = wiped
-      ? `${win.name} broke ${lose.name}'s war party and scattered it! ${win.name} lost ${winLoss} ${winLoss === 1 ? 'man' : 'men'}.`
-      : `${win.name} beat ${lose.name} in a skirmish. ${lose.name} lost ${loserLoss} ${loserLoss === 1 ? 'man' : 'men'} and fell back; ${win.name} lost ${winLoss}.`;
+    const outlawFight = win.role === 'outlaw' || lose.role === 'outlaw';
+    const msg = outlawFight
+      ? (wiped
+        ? `${win.name} scattered ${lose.name}! ${win.name} lost ${winLoss} ${winLoss === 1 ? 'man' : 'men'}.`
+        : `${win.name} beat ${lose.name} off. ${lose.name} lost ${loserLoss} ${loserLoss === 1 ? 'man' : 'men'} and fell back; ${win.name} lost ${winLoss}.`)
+      : (wiped
+        ? `${win.name} broke ${lose.name}'s war party and scattered it! ${win.name} lost ${winLoss} ${winLoss === 1 ? 'man' : 'men'}.`
+        : `${win.name} beat ${lose.name} in a skirmish. ${lose.name} lost ${loserLoss} ${loserLoss === 1 ? 'man' : 'men'} and fell back; ${win.name} lost ${winLoss}.`);
     if (win.ally && !lose.ally) sfxc('good');
     else if (lose.ally && !win.ally) sfxc('warn');
     showToast(msg);
@@ -3924,6 +4132,7 @@ export function createCampaign(opts = {}) {
     for (const o of enemyParties) {
       if (!o.alive || o.state === 'siege') continue;
       if (!atWarWithGrey(o.faction)) continue;
+      if (o.role === 'outlaw') continue; // lords ride after outlaws only when you order it
       if (!wantsFight(w, warbandStrength(o))) continue;
       const d = Math.hypot(o.x - w.x, o.z - w.z);
       if (d < bd) {
@@ -4094,7 +4303,8 @@ export function createCampaign(opts = {}) {
           ap.huntId = foe.id;
           ap.raidId = null;
           const d = Math.hypot(foe.x - ap.x, foe.z - ap.z);
-          if (d > RIVAL_CLASH) moveEnemyToward(ap, foe.x, foe.z, ap.speed, dt);
+          if (d <= RIVAL_CLASH && foe.role === 'outlaw') skirmish(ap, foe);
+          else if (d > RIVAL_CLASH) moveEnemyToward(ap, foe.x, foe.z, ap.speed, dt);
           animateEnemy(ap, dt);
           continue;
         }
@@ -6652,6 +6862,21 @@ export function createCampaign(opts = {}) {
     if (talk.mode === 'meet') {
       const ep = enemyParties.find((e) => e.id === talk.partyId);
       if (!ep || !ep.alive) { talk.open = false; el.classList.add('hidden'); showTalkModel(null); return; }
+      if (ep.role === 'outlaw') {
+        showTalkModel(ep.charId || partyCharId(ep));
+        const plunder = Math.min(OUTLAW_RULES.plunderMax, Math.max(0, ep.plunder || 0));
+        $eb.textContent = `Outlaw band · ${enemyTotal(ep)} men`;
+        $nm.textContent = ep.name;
+        $tx.textContent = `${ep.name} rides under no king's banner. They rob caravans and villages on the roads.` +
+          (plunder > 0 ? ` They carry about ${plunder} gold in stolen plunder.` : '') +
+          ' They are enemies of every kingdom, so you can draw steel without starting a war. Beat them for their loot and their bounty, or leave them be.';
+        $ac.innerHTML = '<div class="town-row">' +
+          `<button class="act-btn war" type="button" data-talk="attack">Attack <em>Battle · ${enemyTotal(ep)} men</em></button>` +
+          '<button class="act-btn" type="button" data-talk="bye">Leave them be</button>' +
+          '</div>';
+        $st.textContent = talkMsg;
+        return;
+      }
       showTalkModel(ep.charId || partyCharId(ep));
       const F = ep.factionDef || fallbackFaction;
       const atWar = atWarWithGrey(ep.faction);
@@ -7759,12 +7984,16 @@ export function createCampaign(opts = {}) {
       const foe = fight.partyName || (ep ? ep.name : 'the enemy');
       if (result === 'victory') {
         const c = applyCasualties(0);
-        const good = factionGood(ep ? ep.faction : fight.foeFaction);
+        const isOutlaw = !!(ep && ep.role === 'outlaw');
+        const good = isOutlaw
+          ? TRADE_RULES.goods[Math.floor(Math.random() * TRADE_RULES.goods.length)]
+          : factionGood(ep ? ep.faction : fight.foeFaction);
         const lord = ep && ep.role === 'lord' ? ep : null;
-        const leader = ep && ep.captain ? ep : null;
-        const gold = lootGold(30 + Math.floor(Math.random() * 26) + (lord ? 70 + Math.floor(Math.random() * 31) : 0));
+        const leader = ep && ep.captain && !isOutlaw ? ep : null;
+        const plunder = isOutlaw ? Math.min(OUTLAW_RULES.plunderMax, Math.max(0, ep.plunder || 0)) : 0;
+        const gold = lootGold(30 + Math.floor(Math.random() * 26) + plunder + (lord ? 70 + Math.floor(Math.random() * 31) : 0));
         const food = 4 + Math.floor(Math.random() * 5);
-        const goods = lord ? 2 : 1;
+        const goods = lord || isOutlaw ? 2 : 1;
         army.gold += gold;
         addFood(FOOD_RULES.lootKind, food);
         addItem(good, goods);
@@ -7774,8 +8003,11 @@ export function createCampaign(opts = {}) {
           ep.alive = false;
           ep.state = 'dead';
           ep.targetId = null;
+          ep.raidId = null;
           ep.siegeDaysLeft = 0;
           ep.troops = { ...ep.defTroops };
+          ep.plunder = 0;
+          ep.lastRobDay = 0;
           ep.respawnDay = day + respawnWait(ep);
           if (leader && !army.captiveLords.includes(ep.id)) {
             army.captiveLords.push(ep.id);
@@ -7784,10 +8016,11 @@ export function createCampaign(opts = {}) {
           syncEnemyVisual(ep);
         }
         const done = ep ? noteProgress('bounty', ep.id, 'warband') : noteProgress(null, null, 'warband');
-        const dipNote = ep ? bumpRelation(ep.faction, DIPLOMACY_RULES.warVictoryGain) : '';
-        const raiderAid = ep && ep.role === 'raider' ? noteRaiderAid() : null;
+        const dipNote = ep && dip[ep.faction] ? bumpRelation(ep.faction, DIPLOMACY_RULES.warVictoryGain) : '';
+        const raiderAid = ep && (ep.role === 'raider' || isOutlaw) ? noteRaiderAid() : null;
         const xp = xpRow(20 + enemySlain * 6);
-        report = `You defeated ${foe}. Loot: ${gold} gold, ${food} food, ${goods} ${ITEMS[good].name}.` +
+        const plunderNote = plunder > 0 ? ` (${plunder} gold of it was stolen plunder)` : '';
+        report = `You defeated ${foe}. Loot: ${gold} gold${plunderNote}, ${food} food, ${goods} ${ITEMS[good].name}.` +
           (prisoners ? ` ${prisoners} ${prisoners === 1 ? 'prisoner' : 'prisoners'} taken.` : '') +
           (c.dead + c.wounded > 0 ? ` You lost ${casText(c)}.` : ' You lost no one.') + lordNote +
           (done.length ? ` ${done.join(' ')}` : '') + dipNote + (raiderAid ? ` ${raiderAid.text}` : '');
@@ -7799,7 +8032,7 @@ export function createCampaign(opts = {}) {
         rows.push(xp);
         const compXp = companionBattleXp(enemySlain);
         if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
-        if (ep) rows.push({ label: 'Diplomacy', value: `${FACTIONS[ep.faction].short}: ${dipLabel(dipStatus(ep.faction))} · favour ${dip[ep.faction].relation}` });
+        if (ep && dip[ep.faction]) rows.push({ label: 'Diplomacy', value: `${FACTIONS[ep.faction].short}: ${dipLabel(dipStatus(ep.faction))} · favour ${dip[ep.faction].relation}` });
         if (leader) {
           rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
         }
@@ -7820,7 +8053,7 @@ export function createCampaign(opts = {}) {
           pushAwayFrom(ep, retreat ? 16 : 15);
           syncEnemyVisual(ep);
         }
-        const dipNote = ep ? bumpRelation(ep.faction, -DIPLOMACY_RULES.warDefeatLoss) : '';
+        const dipNote = ep && dip[ep.faction] ? bumpRelation(ep.faction, -DIPLOMACY_RULES.warDefeatLoss) : '';
         report = retreat
           ? `You fell, and your men carried you from the field. ${foe} still holds it.${lostSentence(c, goldLost)}${dipNote}`
           : `You were beaten by ${foe}.${lostSentence(c, goldLost, freed ? `${freed} ${freed === 1 ? 'prisoner' : 'prisoners'} broke free` : '')}${dipNote}`;
@@ -8640,7 +8873,7 @@ export function createCampaign(opts = {}) {
       const d = dip[f];
       return L && LETTER_CHARACTERS[L] && court[f] && court[f].status !== 'married' && d && d.status !== 'conquered';
     });
-    const raiderFoes = enemyParties.filter((e) => e.role === 'raider' && e.faction && atWarWithGrey(e.faction));
+    const raiderFoes = enemyParties.filter((e) => (e.role === 'raider' || e.role === 'outlaw') && e.faction && atWarWithGrey(e.faction));
     const aidLords = allyParties.filter((ap) => lordLoyalty[ap.id] && loyaltyOf(ap.id) >= LORD_LOYALTY_RULES.lowLoyalty);
     const canAid = aidLords.length > 0 && ownVillages.length > 0 && raiderFoes.length > 0;
     const kinds = [];
@@ -9687,6 +9920,8 @@ export function createCampaign(opts = {}) {
         targetId: ep.targetId,
         aidId: ep.aidId || null,
         lastRaidId: ep.lastRaidId,
+        raidId: ep.raidId || null,
+        plunder: ep.plunder || 0,
         rivalId: ep.rivalId || null,
         captive: army.captiveLords.includes(ep.id),
         imprisoned: isImprisoned(ep.id),
@@ -10006,6 +10241,19 @@ export function createCampaign(opts = {}) {
       updateWarbandVisibility();
       syncEnemyVisual(w);
       return true;
+    },
+    // Test helper: set a few fields of a warband (position, plunder, ready day).
+    setEnemy: (id, patch) => {
+      const w = enemyParties.find((e) => e.id === id);
+      if (!w || !patch) return null;
+      if (typeof patch.x === 'number') w.x = clamp(patch.x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+      if (typeof patch.z === 'number') w.z = clamp(patch.z, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+      if (typeof patch.plunder === 'number') w.plunder = clamp(Math.floor(patch.plunder), 0, OUTLAW_RULES.plunderMax);
+      if (typeof patch.readyDay === 'number') w.readyDay = Math.max(1, Math.floor(patch.readyDay));
+      if (typeof patch.lastRobDay === 'number') w.lastRobDay = Math.max(0, Math.floor(patch.lastRobDay));
+      updateWarbandVisibility();
+      syncEnemyVisual(w);
+      return { id: w.id, x: +w.x.toFixed(2), z: +w.z.toFixed(2), plunder: w.plunder || 0, readyDay: w.readyDay };
     },
     setTroops: (t) => {
       for (const k of ['foot', 'archer', 'rider']) army.troops[k] = Math.max(0, Math.floor((t && t[k]) || 0));
