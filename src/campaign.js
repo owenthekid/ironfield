@@ -2223,6 +2223,77 @@ export function createCampaign(opts = {}) {
     const t = garrisonTroops(p);
     return t.foot + t.archer + t.rider;
   }
+  // The rank of each soldier in a garrison, branch by branch. A garrison can be saved with
+  // only branch counts (old saves), so missing ranks count as rank 0 soldiers and extra
+  // ranks are trimmed to match the counts.
+  function garrisonRanks(p) {
+    const totals = garrisonTroops(p);
+    const out = { foot: [0, 0, 0, 0], archer: [0, 0, 0, 0], rider: [0, 0, 0, 0] };
+    const raw = p.garrison && typeof p.garrison === 'object' ? p.garrison.ranks : null;
+    for (const kind of Object.keys(out)) {
+      let sum = 0;
+      for (let r = 0; r < 4; r += 1) {
+        const n = raw && Array.isArray(raw[kind]) ? Math.max(0, Math.floor(raw[kind][r] || 0)) : 0;
+        out[kind][r] = n;
+        sum += n;
+      }
+      // Losses come out of the lowest ranks first; missing men join at rank 0.
+      for (let r = 0; r < 4 && sum > totals[kind]; r += 1) {
+        const cut = Math.min(out[kind][r], sum - totals[kind]);
+        out[kind][r] -= cut;
+        sum -= cut;
+      }
+      if (sum < totals[kind]) out[kind][0] += totals[kind] - sum;
+    }
+    return out;
+  }
+  // Store a garrison's totals and, for your own settlements, the ranks of its soldiers.
+  function setGarrison(p, totals, ranks) {
+    const g = { foot: Math.max(0, totals.foot || 0), archer: Math.max(0, totals.archer || 0), rider: Math.max(0, totals.rider || 0) };
+    if (ranks && p.owner === PLAYER_FACTION) g.ranks = ranks;
+    p.garrison = g;
+    return g;
+  }
+  // Take soldiers out of the ranks of a garrison, lowest rank first in each branch.
+  function loseGarrisonRanks(p, lost) {
+    const ranks = garrisonRanks(p);
+    for (const k of ['foot', 'archer', 'rider']) {
+      let cut = Math.max(0, Math.floor((lost && lost[k]) || 0));
+      for (let r = 0; r < 4 && cut > 0; r += 1) {
+        const take = Math.min(ranks[k][r], cut);
+        ranks[k][r] -= take;
+        cut -= take;
+      }
+    }
+    return ranks;
+  }
+  // Lose soldiers from a garrison: the largest branch loses first, and within a branch the
+  // lowest rank goes first.
+  function loseFromGarrison(p, count) {
+    const g = garrisonTroops(p);
+    const lost = { foot: 0, archer: 0, rider: 0 };
+    let left = Math.max(0, Math.floor(count));
+    while (left > 0) {
+      let k = null;
+      for (const q of ['foot', 'archer', 'rider']) {
+        if (g[q] > lost[q] && (k == null || g[q] > g[k])) k = q;
+      }
+      if (k == null) break;
+      lost[k] += 1;
+      left -= 1;
+    }
+    const ranks = loseGarrisonRanks(p, lost);
+    for (const k of ['foot', 'archer', 'rider']) g[k] -= lost[k];
+    setGarrison(p, g, ranks);
+  }
+  // Add soldiers to a garrison at a chosen branch and rank.
+  function addGarrisonRank(p, kind, rank = 0, n = 1) {
+    const g = garrisonTroops(p);
+    const ranks = garrisonRanks(p);
+    g[kind] = (g[kind] || 0) + n;
+    ranks[kind][rank] += n;
+    setGarrison(p, g, ranks);
+  }
   // A rival capital's full castle garrison.
   function capitalGarrisonFor(factionId) {
     const g = CAPITAL_GARRISON[factionId] || CAPITAL_GARRISON.atland;
@@ -2836,7 +2907,8 @@ export function createCampaign(opts = {}) {
         },
         boat: { owned: boat.owned, order: boat.order ? { ...boat.order } : null },
         places: places.map((p) => ({
-          id: p.id, owner: p.owner, captured: p.captured, raidedDay: p.raidedDay, desc: p.desc, garrison: garrisonTroops(p),
+          id: p.id, owner: p.owner, captured: p.captured, raidedDay: p.raidedDay, desc: p.desc,
+          garrison: p.owner === PLAYER_FACTION ? { ...garrisonTroops(p), ranks: garrisonRanks(p) } : garrisonTroops(p),
           offers: (p.offers || []).map((c) => ({ ...c })),
           dungeon: [...dungeonOf(p)],
           lord: p.lord || null,
@@ -3170,6 +3242,10 @@ export function createCampaign(opts = {}) {
       if (typeof sp.desc === 'string') p.desc = sp.desc;
       if (sp.garrison && typeof sp.garrison === 'object') {
         p.garrison = { foot: Math.max(0, sp.garrison.foot || 0), archer: Math.max(0, sp.garrison.archer || 0), rider: Math.max(0, sp.garrison.rider || 0) };
+        if (p.owner === PLAYER_FACTION && sp.garrison.ranks && typeof sp.garrison.ranks === 'object') {
+          p.garrison.ranks = sp.garrison.ranks;
+          p.garrison.ranks = garrisonRanks(p);
+        }
       } else if (typeof sp.garrison === 'number') {
         p.garrison = sp.garrison;
       }
@@ -3603,7 +3679,7 @@ export function createCampaign(opts = {}) {
       ep.troops = loseFromTroops(ep.troops, driveLoss);
       let wallLoss = Math.max(0, Math.min(defense - 1, Math.ceil(enemy * 0.25)));
       const gTake = Math.min(wallLoss, Math.max(0, garrison - 1));
-      target.garrison = loseFromTroops(garrisonTroops(target), gTake);
+      loseFromGarrison(target, gTake);
       wallLoss -= gTake;
       for (const a of assaultAid) {
         if (wallLoss <= 0) break;
@@ -3835,7 +3911,7 @@ export function createCampaign(opts = {}) {
           const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
           const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
           ep.troops = loseFromTroops(ep.troops, enemyLoss);
-          v.garrison = loseFromTroops(garrisonTroops(v), militiaLoss);
+          loseFromGarrison(v, militiaLoss);
         }
         const ownerF = FACTIONS[v.owner] || fallbackFaction;
         if (enemyTotal(ep) <= 0) {
@@ -4253,7 +4329,7 @@ export function createCampaign(opts = {}) {
             const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
             const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
             ep.troops = loseFromTroops(ep.troops, enemyLoss);
-            target.garrison = loseFromTroops(garrisonTroops(target), militiaLoss);
+            loseFromGarrison(target, militiaLoss);
           }
           if (enemyTotal(ep) <= 0) {
             ep.alive = false;
@@ -4438,7 +4514,7 @@ export function createCampaign(opts = {}) {
     // Town: strike the garrison, take gold and fall back.
     const garrison = garrisonTotal(p);
     const defLoss = Math.min(Math.max(0, garrison - 1), Math.max(1, Math.ceil(garrison * 0.4)));
-    p.garrison = loseFromTroops(garrisonTroops(p), defLoss);
+    loseFromGarrison(p, defLoss);
     const loss = Math.min(Math.max(0, warbandTotal(ap) - 1), Math.max(1, Math.ceil(garrison * 0.2)));
     ap.troops = loseFromTroops(ap.troops, loss);
     p.raidedDay = day;
@@ -5297,25 +5373,45 @@ export function createCampaign(opts = {}) {
       const rule = SETTLEMENT_RULES[p.kind];
       const raided = isRaided(p);
       const daysLeft = recoveryDaysLeft(p);
-      const gt = garrisonTroops(p);
-      const gTotal = gt.foot + gt.archer + gt.rider;
+      const gRanks = garrisonRanks(p);
+      const gTotal = garrisonTotal(p);
       const gFull = gTotal >= rule.garrisonMax;
       const taxText = p.lord ? `to ${(lordOf(p) || {}).name || 'your lord'}` : `${taxOf(p)} gold/day`;
-      html += `<div class="town-note">Tax: ${taxText} · Garrison: ${gTotal}/${rule.garrisonMax} — ${gt.foot} foot, ${gt.archer} archers, ${gt.rider} riders${raided ? ` · Raided, recovers in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}</div>`;
-      row = '<div class="town-row"><span class="town-row-label">Station</span>';
-      for (const kind of Object.keys(TROOPS)) {
-        const off = army.troops[kind] <= 0 || gFull;
-        row += `<button class="act-btn" type="button" data-act="station" data-troop="${kind}"${off ? ' disabled' : ''}>${TROOP_BRANCHES[kind].ranks[0].name} <em>from party</em></button>`;
+      const gList = [];
+      for (const [kind, B] of Object.entries(TROOP_BRANCHES)) {
+        for (let r = 0; r < B.ranks.length; r += 1) {
+          const n = gRanks[kind][r];
+          if (n > 0) gList.push(`${n} ${n === 1 ? B.ranks[r].name : B.ranks[r].plural}`);
+        }
       }
-      row += '</div>';
-      html += row;
-      row = '<div class="town-row"><span class="town-row-label">Withdraw</span>';
-      for (const kind of Object.keys(TROOPS)) {
-        const off = gt[kind] <= 0 || total >= maxTroops();
-        row += `<button class="act-btn" type="button" data-act="withdraw" data-troop="${kind}"${off ? ' disabled' : ''}>${TROOPS[kind].plural} <em>to party</em></button>`;
+      const gRanksText = gList.length ? gList.join(', ') : 'empty';
+      html += `<div class="town-note">Tax: ${taxText} · Garrison: ${gTotal}/${rule.garrisonMax} — ${gRanksText}${raided ? ` · Raided, recovers in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}</div>`;
+      // Station: pick the exact branch and rank of each soldier who stays to hold the walls.
+      let stationRow = '<div class="town-row"><span class="town-row-label">Station</span>';
+      let anyStation = false;
+      for (const [kind, B] of Object.entries(TROOP_BRANCHES)) {
+        for (let r = 0; r < B.ranks.length; r += 1) {
+          const have = branchRankCount(kind, r);
+          if (have <= 0) continue;
+          anyStation = true;
+          stationRow += `<button class="act-btn" type="button" data-act="station" data-troop="${kind}" data-rank="${r}"${gFull ? ' disabled' : ''}>${B.ranks[r].name} <em>${have} in party</em></button>`;
+        }
       }
-      row += '</div>';
-      html += row;
+      if (anyStation) html += stationRow + '</div>';
+      else html += '<div class="town-note">You have no soldiers in your party to station. Recruit and train soldiers in your towns first.</div>';
+      // Withdraw: pick the exact branch and rank of each soldier who rides out again.
+      let withdrawRow = '<div class="town-row"><span class="town-row-label">Withdraw</span>';
+      let anyWithdraw = false;
+      for (const [kind, B] of Object.entries(TROOP_BRANCHES)) {
+        for (let r = 0; r < B.ranks.length; r += 1) {
+          const n = gRanks[kind][r];
+          if (n <= 0) continue;
+          anyWithdraw = true;
+          withdrawRow += `<button class="act-btn" type="button" data-act="withdraw" data-troop="${kind}" data-rank="${r}"${total >= maxTroops() ? ' disabled' : ''}>${B.ranks[r].name} <em>${n} in garrison</em></button>`;
+        }
+      }
+      if (anyWithdraw) html += withdrawRow + '</div>';
+      else html += '<div class="town-note">The garrison is empty. Station soldiers here to hold the walls against raids and sieges.</div>';
       if (total >= maxTroops()) html += `<div class="town-note">Your party is full (${maxTroops()} troops).</div>`;
     } else if (!atWarWithGrey(p.owner)) {
       if (dipStatus(p.owner) === 'alliance') {
@@ -5794,43 +5890,62 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
-  // Move one troop of your choice from the party into the town garrison.
-  function doStation(kind) {
+  // Move one chosen soldier from the party into the town garrison. You pick the branch
+  // and the rank, so raw footmen can hold the walls while veterans ride with you.
+  function doStation(kind, rank) {
     const p = openPanelFor;
     if (!p || p.owner !== PLAYER_FACTION) return false;
     const rule = SETTLEMENT_RULES[p.kind];
-    if (!kind || !TROOPS[kind]) {
-      const kinds = Object.keys(army.troops).filter((k) => army.troops[k] > 0).sort((a, b) => army.troops[b] - army.troops[a]);
-      if (!kinds.length) { townSay('You have no fit troops to station.'); return false; }
-      kind = kinds[0];
+    if (!kind || !TROOP_BRANCHES[kind]) {
+      const first = Object.keys(TROOP_BRANCHES).find((k) => army.troops[k] > 0);
+      if (!first) { townSay('You have no fit troops to station.'); return false; }
+      kind = first;
+    }
+    const R = TROOP_BRANCHES[kind];
+    if (army.troops[kind] <= 0) { townSay(`You have no ${TROOPS[kind].plural.toLowerCase()} to station.`); return false; }
+    let r;
+    if (Number.isInteger(rank) && rank >= 0 && rank < R.ranks.length) {
+      r = rank;
+      if (branchRankCount(kind, r) <= 0) { townSay(`You have no ${R.ranks[r].plural} to station.`); return false; }
+    } else {
+      r = R.ranks.findIndex((_, i) => branchRankCount(kind, i) > 0);
+      if (r < 0) { townSay(`You have no ${TROOPS[kind].plural.toLowerCase()} to station.`); return false; }
     }
     if (garrisonTotal(p) >= rule.garrisonMax) { townSay(`The garrison of ${p.name} is full (${rule.garrisonMax}).`); return false; }
-    if (army.troops[kind] <= 0) { townSay(`You have no ${TROOPS[kind].plural.toLowerCase()} to station.`); return false; }
-    const g = garrisonTroops(p);
-    g[kind] += 1;
-    p.garrison = g;
-    removeFromRank(kind, 0);
-    townSay(`Stationed 1 ${TROOPS[kind].name} in ${p.name}.`);
+    addGarrisonRank(p, kind, r, 1);
+    removeFromRank(kind, r);
+    townSay(`Stationed 1 ${R.ranks[r].name} in ${p.name}.`);
     sfxc('click');
     save();
     return true;
   }
 
-  // Move one garrison troop of your choice back into the party.
-  function doWithdraw(kind) {
+  // Move one chosen soldier from the garrison back into the party.
+  function doWithdraw(kind, rank) {
     const p = openPanelFor;
     if (!p || p.owner !== PLAYER_FACTION) return false;
     const g = garrisonTroops(p);
-    if (!kind || !TROOPS[kind]) {
-      kind = Object.keys(TROOPS).find((k) => g[k] > 0);
+    const ranks = garrisonRanks(p);
+    if (!kind || !TROOP_BRANCHES[kind]) {
+      kind = ['foot', 'archer', 'rider'].find((k) => g[k] > 0);
       if (!kind) { townSay('The garrison is empty.'); return false; }
     }
+    const R = TROOP_BRANCHES[kind];
     if (g[kind] <= 0) { townSay(`No ${TROOPS[kind].plural.toLowerCase()} in the garrison.`); return false; }
+    let r;
+    if (Number.isInteger(rank) && rank >= 0 && rank < R.ranks.length) {
+      r = rank;
+      if (ranks[kind][r] <= 0) { townSay(`No ${R.ranks[r].plural.toLowerCase()} in the garrison.`); return false; }
+    } else {
+      r = ranks[kind].findIndex((n) => n > 0);
+      if (r < 0) { townSay(`No ${TROOPS[kind].plural.toLowerCase()} in the garrison.`); return false; }
+    }
     if (totalTroops() >= maxTroops()) { townSay('Your party is full.'); return false; }
     g[kind] -= 1;
-    p.garrison = g;
-    addToRank(kind, 0);
-    townSay(`Withdrew 1 ${TROOPS[kind].name} from ${p.name}.`);
+    ranks[kind][r] -= 1;
+    setGarrison(p, g, ranks);
+    addToRank(kind, r);
+    townSay(`Withdrew 1 ${R.ranks[r].name} from ${p.name}.`);
     sfxc('click');
     save();
     return true;
@@ -8500,7 +8615,8 @@ export function createCampaign(opts = {}) {
           }
           syncTroopRanks();
           const dead = Math.max(0, partyLost - wounded);
-          p.garrison = gt;
+          const gRanksAfter = loseGarrisonRanks(p, gLost);
+          p.garrison = p.owner === PLAYER_FACTION ? { ...gt, ranks: gRanksAfter } : gt;
           // An aiding war party with no men left is scattered; the others ride on.
           for (const a of aidBefore) {
             if (enemyTotal(a.w) <= 0) scatterWarband(a.w);
@@ -8752,9 +8868,8 @@ export function createCampaign(opts = {}) {
         // The dead are taken from the garrison first, then from any war parties that aided it.
         let slainLeft = enemySlain;
         if (slainLeft > 0) {
-          const gt = garrisonTroops(p);
           const loss = Math.max(0, Math.min(slainLeft, garrisonTotal(p) - 1));
-          p.garrison = loseFromTroops(gt, loss);
+          loseFromGarrison(p, loss);
           slainLeft -= loss;
         }
         for (const w of fightAid(fight)) {
@@ -9307,10 +9422,8 @@ export function createCampaign(opts = {}) {
     for (const p of places) {
       if (p.owner !== PLAYER_FACTION || isRaided(p)) continue;
       const rule = SETTLEMENT_RULES[p.kind];
-      if (garrisonTotal(p) < rule.garrisonMax && day % rule.growDays === 0) {
-        const g = garrisonTroops(p);
-        g.foot += 1;
-        p.garrison = g;
+      if (garrisonTotal(p) < Math.min(rule.growMax, rule.garrisonMax) && day % rule.growDays === 0) {
+        addGarrisonRank(p, 'foot', 0, 1);
       }
     }
     // 3b. A siege camp builds toward its engine; a lord's villages grow his war party.
@@ -9381,10 +9494,9 @@ export function createCampaign(opts = {}) {
       const fiefs = fiefsOf(ap.id);
       if (!fiefs.length) continue;
       for (const f of fiefs) {
-        if (f.owner === PLAYER_FACTION && !isRaided(f) && garrisonTotal(f) < SETTLEMENT_RULES.village.garrisonMax) {
-          const g = garrisonTroops(f);
-          g.foot += 1;
-          f.garrison = g;
+        const vRule = SETTLEMENT_RULES.village;
+        if (f.owner === PLAYER_FACTION && !isRaided(f) && garrisonTotal(f) < Math.min(vRule.growMax, vRule.garrisonMax)) {
+          addGarrisonRank(f, 'foot', 0, 1);
         }
       }
       if (ap.alive) {
@@ -9960,8 +10072,8 @@ export function createCampaign(opts = {}) {
     else if (act === 'revoke-village') doRevokeVillage(openPanelFor.id);
     else if (act === 'hire-companion') doHireCompanion(btn.dataset.comp);
     else if (act === 'turn-lord') doTurnLord(btn.dataset.lord);
-    else if (act === 'station') doStation(btn.dataset.troop);
-    else if (act === 'withdraw') doWithdraw(btn.dataset.troop);
+    else if (act === 'station') doStation(btn.dataset.troop, btn.dataset.rank != null ? Number(btn.dataset.rank) : undefined);
+    else if (act === 'withdraw') doWithdraw(btn.dataset.troop, btn.dataset.rank != null ? Number(btn.dataset.rank) : undefined);
     else if (act === 'accept') doAcceptContract(btn.dataset.contract);
     else if (act === 'deliver') doDeliverContract(btn.dataset.contract);
   });
@@ -10217,6 +10329,7 @@ export function createCampaign(opts = {}) {
         recoveryDays: recoveryDaysLeft(p),
         garrison: garrisonTotal(p),
         garrisonMix: garrisonTroops(p),
+        garrisonRanks: garrisonRanks(p),
         tax: taxOf(p),
         garrisonMax: SETTLEMENT_RULES[p.kind].garrisonMax,
         captured: p.captured,

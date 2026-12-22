@@ -295,10 +295,11 @@ export const CAPITAL_GARRISON = {
 export const WALL_ARCHER_MAX = 12;
 
 // Settlement income and militia. Tax is paid each day to the owner. A town's garrison is
-// large and grows every day; a village keeps only a few militia.
+// large and grows every day; a village keeps only a few militia. garrisonMax is the most
+// soldiers you may station behind the walls. Free militia growth stops at growMax.
 export const SETTLEMENT_RULES = {
-  town: { tax: 25, garrison: 14, garrisonMax: 20, growDays: 1 },
-  village: { tax: 8, garrison: 3, garrisonMax: 6, growDays: 3 },
+  town: { tax: 25, garrison: 14, garrisonMax: 60, growDays: 1, growMax: 20 },
+  village: { tax: 8, garrison: 3, garrisonMax: 15, growDays: 3, growMax: 6 },
 };
 export const RAID_RECOVERY_DAYS = 2; // a raided village pays no tax and cannot be raided again until it recovers
 export const ENEMY_SIEGE_DAYS = 4; // days a lord camps outside a town before he storms it

@@ -3891,11 +3891,11 @@ window.__ironfield = {
   campaignDelayEnemies(days) {
     if (campaign) campaign.delayEnemies(days);
   },
-  campaignStation(kind) {
-    return campaign ? campaign.station(kind) : false;
+  campaignStation(kind, rank) {
+    return campaign ? campaign.station(kind, rank) : false;
   },
-  campaignWithdraw(kind) {
-    return campaign ? campaign.withdraw(kind) : false;
+  campaignWithdraw(kind, rank) {
+    return campaign ? campaign.withdraw(kind, rank) : false;
   },
   campaignAccept(id) {
     return campaign ? campaign.acceptContract(id) : false;
