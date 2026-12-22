@@ -67,11 +67,42 @@ const MAP_W = (MAP_X1 - MAP_X0) * S; // painted ground plane size (x and z)
 const MAP_D = (MAP_Z1 - MAP_Z0) * S;
 const MAP_CENTER = new THREE.Vector3(((MAP_X0 + MAP_X1) / 2) * S, 0, ((MAP_Z0 + MAP_Z1) / 2) * S);
 // The north-east desert of the Sultanate of Sahra, in world units.
-const DESERT = { x: 620 * S, z: -465 * S, rx: 215 * S, rz: 175 * S };
+const DESERT = { x: 620 * S, z: -465 * S, rx: 215 * S, rz: 175 * S, seed: 1.3 };
+// Lakes and the eastern sea. Each one has an uneven, natural outline.
+const LAKES = [
+  { x: -450 * S, z: -320 * S, rx: 70 * S, rz: 30 * S, seed: 2.1 }, // northern lake by Black Hill
+  { x: 510 * S, z: 70 * S, rx: 72 * S, rz: 160 * S, seed: 3.4, sea: true }, // eastern sea by Port Blackwater and Aquari
+  { x: 592 * S, z: -438 * S, rx: 15 * S, rz: 10 * S, seed: 4.7, oasis: true }, // oasis beside Qasr Sahra
+];
+// Land and water outlines: the radius changes gently all around, so no shape is a plain oval.
+function edgeWobble(a, seed) {
+  return 0.12 * Math.sin(3 * a + seed) + 0.07 * Math.sin(5 * a + seed * 2.1) + 0.045 * Math.sin(8 * a + seed * 3.7) + 0.022 * Math.sin(13 * a + seed * 5.3);
+}
+function inBlob(x, z, b, grow = 0) {
+  const rx = b.rx + grow;
+  const rz = b.rz + grow;
+  if (rx <= 0 || rz <= 0) return false;
+  const nx = (x - b.x) / rx;
+  const nz = (z - b.z) / rz;
+  const d = Math.hypot(nx, nz);
+  if (d > 1.35) return false;
+  return d < 1 + edgeWobble(Math.atan2(nz, nx), b.seed);
+}
 function inDesert(x, z, grow = 0) {
-  const ex = (x - DESERT.x) / (DESERT.rx + grow);
-  const ez = (z - DESERT.z) / (DESERT.rz + grow);
-  return ex * ex + ez * ez < 1;
+  return inBlob(x, z, DESERT, grow);
+}
+// Trace the same outline on the painted ground. cx, cy, rx, ry are in canvas pixels.
+function blobPath(g, cx, cy, rx, ry, seed, scale = 1, steps = 80) {
+  g.beginPath();
+  for (let i = 0; i <= steps; i += 1) {
+    const a = (i / steps) * TAU;
+    const r = (1 + edgeWobble(a, seed)) * scale;
+    const x = cx + Math.cos(a) * rx * r;
+    const y = cy + Math.sin(a) * ry * r;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
 }
 const CAM_PITCH = THREE.MathUtils.degToRad(60);
 const CAM_FOV = 32;
@@ -177,14 +208,22 @@ function groundTexture() {
   }
 
   // The north-east desert of Sahra: pale sand, dune bands and dry scrub.
+  // Its outline is uneven, and soft outer layers fade the sand into the grass.
   {
     const dx = px(DESERT.x);
     const dy = py(DESERT.z);
-    const drx = (DESERT.rx / MAP_W) * 1024 * 1.18;
-    const dry = (DESERT.rz / MAP_D) * 800 * 1.18;
+    const drx = (DESERT.rx / MAP_W) * 1024 * 1.16;
+    const dry = (DESERT.rz / MAP_D) * 800 * 1.16;
+    for (let k = 8; k >= 1; k -= 1) {
+      blobPath(g, dx, dy, drx, dry, DESERT.seed, 1 + k * 0.011);
+      g.fillStyle = 'rgba(214,188,128,0.13)';
+      g.fill();
+    }
+    blobPath(g, dx, dy, drx, dry, DESERT.seed, 1);
+    g.fillStyle = 'rgba(214,188,128,0.9)';
+    g.fill();
     g.save();
-    g.beginPath();
-    g.ellipse(dx, dy, drx, dry, 0, 0, TAU);
+    blobPath(g, dx, dy, drx, dry, DESERT.seed, 1);
     g.clip();
     g.fillStyle = 'rgba(214,188,128,0.9)';
     g.fillRect(0, 0, 1024, 800);
@@ -233,6 +272,46 @@ function groundTexture() {
     g.fill();
   }
 
+  // Lakes, the eastern sea and the oasis: sand shores, shallow water and a deeper middle.
+  for (const l of LAKES) {
+    const lx = px(l.x);
+    const ly = py(l.z);
+    const lrx = (l.rx / MAP_W) * 1024;
+    const lry = (l.rz / MAP_D) * 800;
+    const shore = l.oasis ? 'rgba(222,200,146,0.85)' : 'rgba(199,182,137,0.88)';
+    const shallow = l.oasis ? 'rgba(88,178,165,0.92)' : 'rgba(112,166,193,0.93)';
+    const deep = l.oasis ? 'rgba(47,143,138,0.96)' : 'rgba(77,134,168,0.96)';
+    const rim = l.sea ? 1.16 : (l.oasis ? 1.32 : 1.2);
+    blobPath(g, lx, ly, lrx, lry, l.seed, rim);
+    g.fillStyle = shore;
+    g.fill();
+    blobPath(g, lx, ly, lrx, lry, l.seed, 1);
+    g.fillStyle = shallow;
+    g.fill();
+    blobPath(g, lx, ly, lrx, lry, l.seed, 0.78);
+    g.fillStyle = deep;
+    g.fill();
+    // Small wave marks on the water.
+    g.save();
+    blobPath(g, lx, ly, lrx, lry, l.seed, 0.94);
+    g.clip();
+    const wr = makeRng(4100 + Math.round(l.x));
+    g.lineCap = 'round';
+    const waves = l.oasis ? 5 : Math.round((lrx * lry) / 90) + 12;
+    for (let i = 0; i < waves; i += 1) {
+      const wx = lx + (wr() - 0.5) * lrx * 2.1;
+      const wy = ly + (wr() - 0.5) * lry * 2.1;
+      const ww = 6 + wr() * 16;
+      g.strokeStyle = 'rgba(214,235,242,0.22)';
+      g.lineWidth = 1 + wr();
+      g.beginPath();
+      g.moveTo(wx - ww / 2, wy);
+      g.quadraticCurveTo(wx, wy - ww * 0.22, wx + ww / 2, wy);
+      g.stroke();
+    }
+    g.restore();
+  }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -249,7 +328,7 @@ export function createCampaign(opts = {}) {
   let travelStepT = 0;
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xd9cdb2, 1500 * S, 3400 * S);
-  const camera = new THREE.PerspectiveCamera(CAM_FOV, 1, 1, 7200 * S);
+  const camera = new THREE.PerspectiveCamera(CAM_FOV, 1, 40, 7200 * S);
   // Map view: zoom in and pan to look at a part of the map. Zoom 1 shows the whole map.
   let camZoom = 1;
   const camFocus = { x: MAP_CENTER.x, z: MAP_CENTER.z };
@@ -291,40 +370,24 @@ export function createCampaign(opts = {}) {
   scene.add(sun);
 
   // ---------- Ground
+  // Draw order for the flat map layers: base ground, then painted ground, then roads.
+  // The layers never share a depth, so they cannot flicker against each other when the map pans.
   const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(3800 * S, 3800 * S), new THREE.MeshLambertMaterial({ color: 0x789650 }));
   baseGround.rotation.x = -Math.PI / 2;
   baseGround.position.set(MAP_CENTER.x, -0.08, MAP_CENTER.z);
+  baseGround.renderOrder = -3;
   scene.add(baseGround);
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP_W, MAP_D), new THREE.MeshLambertMaterial({ map: groundTexture() }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_CENTER.x, 0, MAP_CENTER.z);
+  ground.renderOrder = -2;
   scene.add(ground);
 
-  // ---------- Lakes and the eastern sea
-  const sandMat = new THREE.MeshLambertMaterial({ color: 0xc7b689 });
-  const waterMat = new THREE.MeshLambertMaterial({ color: 0x4d86a8 });
-  const oasisMat = new THREE.MeshLambertMaterial({ color: 0x2f8f8a });
-  const lakes = [
-    { x: -450 * S, z: -320 * S, rx: 70 * S, rz: 30 * S }, // northern lake by Black Hill
-    { x: 510 * S, z: 70 * S, rx: 72 * S, rz: 160 * S }, // eastern sea by Port Blackwater and Aquari
-    { x: 592 * S, z: -438 * S, rx: 15 * S, rz: 10 * S, oasis: true }, // oasis beside Qasr Sahra
-  ];
-  for (const l of lakes) {
-    const sand = new THREE.Mesh(new THREE.CircleGeometry(1, 36), sandMat);
-    sand.rotation.x = -Math.PI / 2;
-    sand.scale.set(l.rx + 1.4, l.rz + 1.1, 1);
-    sand.position.set(l.x, 0.04, l.z);
-    const water = new THREE.Mesh(new THREE.CircleGeometry(1, 36), l.oasis ? oasisMat : waterMat);
-    water.rotation.x = -Math.PI / 2;
-    water.scale.set(l.rx, l.rz, 1);
-    water.position.set(l.x, 0.05, l.z);
-    scene.add(sand, water);
-  }
-
   // ---------- Roads
+  // Roads are painted over the ground without a depth test, before the map models.
   const roadPts = [];
-  const roadMat = new THREE.MeshBasicMaterial({ color: 0xc4ad7e, side: THREE.DoubleSide });
+  const roadMat = new THREE.MeshBasicMaterial({ color: 0xc4ad7e, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   for (let r = 0; r < ROADS.length; r += 1) {
     const a = byId.get(ROADS[r][0]);
     const b = byId.get(ROADS[r][1]);
@@ -354,14 +417,23 @@ export function createCampaign(opts = {}) {
       pos.push(x + ox, 0.035, z + oz, x - ox, 0.035, z - oz);
       roadPts.push({ x, z });
       if (i < SEG) {
-        const k = i * 2;
-        idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        // Roads stop at the water's edge instead of running over it.
+        const tm = (i + 0.5) / SEG;
+        const um = 1 - tm;
+        const mx = um * um * a.x + 2 * um * tm * cx + tm * tm * b.x;
+        const mz = um * um * a.z + 2 * um * tm * cz + tm * tm * b.z;
+        if (!LAKES.some((l) => inBlob(mx, mz, l, 1.5))) {
+          const k = i * 2;
+          idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex(idx);
-    scene.add(new THREE.Mesh(geo, roadMat));
+    const road = new THREE.Mesh(geo, roadMat);
+    road.renderOrder = -1;
+    scene.add(road);
   }
 
   // ---------- Mountains behind Azarath, low hills along the far edges
@@ -443,7 +515,7 @@ export function createCampaign(opts = {}) {
       const z = (dcz + Math.sin(a) * 175 * rr) * S;
       if (!inDesert(x, z, -24 * S)) continue;
       if (places.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + 18)) continue;
-      if (lakes.some((l) => Math.hypot(x - l.x, z - l.z) < l.rx + 10)) continue;
+      if (LAKES.some((l) => inBlob(x, z, l, 10))) continue;
       if (roadPts.some((pt) => Math.hypot(x - pt.x, z - pt.z) < 7)) continue;
       dunes.push({ x, z, r: (9 + duneRand() * 11) * S, h: 2.2 + duneRand() * 3.0, rot: duneRand() * 6 });
     }
@@ -470,11 +542,7 @@ export function createCampaign(opts = {}) {
     if (inDesert(x, z, -18 * S)) return false;
     for (const p of places) if (Math.hypot(x - p.x, z - p.z) < p.radius + 6.3 + margin) return false;
     for (const pt of roadPts) if (Math.hypot(x - pt.x, z - pt.z) < 3.3) return false;
-    for (const l of lakes) {
-      const ex = (x - l.x) / (l.rx + 4.8);
-      const ez = (z - l.z) / (l.rz + 4.2);
-      if (ex * ex + ez * ez < 1) return false;
-    }
+    for (const l of LAKES) if (inBlob(x, z, l, 5)) return false;
     for (const hl of hills) if (Math.hypot(x - hl.x, z - hl.z) < hl.r + 1.5) return false;
     for (const mt of mountains) if (Math.hypot(x - mt.x, z - mt.z) < mt.r * 1.3 + 3) return false;
     return true;
