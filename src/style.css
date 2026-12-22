@@ -1168,6 +1168,30 @@ body.campaign-mode #game { cursor: pointer; }
   color: var(--ink-dim);
   white-space: nowrap;
 }
+/* The day chip is a button: it opens the Summary of past days. */
+button#camp-clock {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  color: inherit;
+}
+button#camp-clock:hover, button#camp-clock:focus-visible {
+  background: rgba(40, 31, 20, 0.92);
+  border-color: rgba(226, 185, 98, 0.7);
+}
+button#camp-clock.unread { border-color: rgba(226, 185, 98, 0.75); }
+#camp-summary-label {
+  font-size: 9px;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--gold);
+  white-space: nowrap;
+}
+button#camp-clock.unread #camp-summary-label { color: #ffe9a8; }
+body.touch #camp-summary-label { font-size: 8px; letter-spacing: 0.5px; }
 
 #camp-topright {
   position: absolute;
@@ -1486,6 +1510,31 @@ body.compact .letter-meta { font-size: 9px; }
 body.compact .letter-p { margin-bottom: 2px; }
 
 .orders-panel { width: min(480px, 100%); }
+.summary-panel.orders-panel { width: min(620px, 100%); }
+.summary-list {
+  max-height: min(54vh, 430px);
+  margin: 0 0 12px;
+  padding-right: 4px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  text-align: left;
+}
+.summary-day { padding: 8px 0 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.summary-day:first-child { border-top: none; padding-top: 2px; }
+.summary-day-title {
+  margin-bottom: 4px;
+  font-family: var(--serif);
+  font-size: 13px;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.summary-items { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--ink); }
+.summary-items li { margin: 0 0 2px; }
+body.compact .summary-list { max-height: 46vh; margin-bottom: 6px; }
+body.compact .summary-day { padding: 5px 0 4px; }
+body.compact .summary-day-title { font-size: 11px; margin-bottom: 2px; }
+body.compact .summary-items { font-size: 10px; line-height: 1.4; }
 .orders-panel h1 { font-size: clamp(26px, calc(var(--lw) * 0.05), 38px); letter-spacing: 4px; margin-bottom: 8px; }
 .orders-panel .lede { max-width: 420px; margin-bottom: 12px; font-size: 12px; line-height: 1.45; }
 .orders-panel .town-actions { gap: 5px; }
@@ -1524,6 +1573,10 @@ body.compact .orders-panel .footnote { display: none; }
 .party-line { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
 .party-line b { color: var(--ink); font-weight: 600; }
 .party-line b em { font-style: normal; font-weight: 400; color: #f0c98e; }
+.loyal-tag { font-weight: 600; }
+.loyal-tag.loyal { color: #b9d69a; }
+.loyal-tag.cool { color: #f0c98e; }
+.loyal-tag.sullen { color: #f0a08e; }
 .gear-desc { margin: 0 0 6px; font-size: 10px; line-height: 1.35; color: rgba(205, 191, 159, 0.7); }
 .party-inv-box { margin-bottom: 10px; }
 .party-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -1643,7 +1696,12 @@ body.touch .camp-label.enemy-label { font-size: 10px; padding: 4px 7px; }
 
 /* Keep the campaign menu buttons on screen on narrow screens. The zoom buttons sit in
    their own pair, and the clock moves under the place chip so it does not sit behind
-   the menu buttons. */
+   the menu buttons. The day chip has three lines, so it moves under the place chip on
+   laptop screens too, where the menu row would otherwise cover its right edge. */
+@media (max-width: 1500px) {
+  body #camp-clock, body.touch #camp-clock { left: calc(var(--sal) + 12px); top: calc(var(--sat) + 80px); transform: none; text-align: left; }
+  body.touch #camp-clock { top: calc(var(--sat) + 64px); }
+}
 #camp-pause .small-panel h1 { font-size: clamp(34px, 6vw, 48px); }
 #camp-quit-btn { display: inline-block; margin-top: 14px; }
 #camp-zoom-btns { display: flex; gap: 8px; pointer-events: none; }

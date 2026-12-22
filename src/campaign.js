@@ -110,7 +110,8 @@ const CAM_HALF_Z = ((MAP_Z1 - MAP_Z0) / 2) * S; // camera view around the map ce
 const CAM_HALF_X = ((MAP_X1 - MAP_X0) / 2) * S;
 const CAM_ZOOM_MAX = 3; // zoom 1 shows the whole map; zoomed in this far you see war parties clearly
 const PLAY_BOUNDS = { minX: (MAP_X0 + 30) * S, maxX: (MAP_X1 - 30) * S, minZ: (MAP_Z0 + 25) * S, maxZ: (MAP_Z1 - 25) * S };
-const DAY_LENGTH = 32; // seconds of travel for one full day
+const DAY_LENGTH = 64; // seconds of travel for one full day
+const CHRONICLE_MAX_DAYS = 30; // days kept in the Summary panel
 // Food is bought by kind (see FOODS): cheap kinds spoil fast, costly kinds keep for weeks.
 const ENCOUNTER_RANGE = 3.6; // map units: warbands this close come to blows
 const ENEMY_SIGHT_RANGE = 105; // enemy war parties are hidden beyond this distance from your riders
@@ -940,6 +941,10 @@ export function createCampaign(opts = {}) {
   const $courierActions = $('courier-actions');
   const $courierStatus = $('courier-status');
   const $courierBtn = $('camp-courier-btn');
+  const $summaryPanel = $('summary-panel');
+  const $summaryList = $('summary-list');
+  const $summaryBtn = $('camp-clock');
+  const $summaryLabel = $('camp-summary-label');
   const $winPanel = $('camp-win');
   const $alert = $('camp-alert');
   const $defeatPanel = $('camp-defeat');
@@ -1227,6 +1232,9 @@ export function createCampaign(opts = {}) {
   let savedAt = 0;
   let lastReport = '';
   let pendingReport = '';
+  let chronicle = []; // day updates for the Summary panel: [{ day, items: [text] }]
+  let summaryUnread = 0; // days written since the player last opened the Summary
+  let summaryOpen = false;
   let townMsg = '';
   let lastSmallEventDay = 0; // day the last small event on the map happened
   let aidCall = null; // a lord's call for help against raiders: { lordId, lordName, placeId, untilDay, reward }
@@ -1727,7 +1735,7 @@ export function createCampaign(opts = {}) {
     }
     return notes;
   }
-  const hudText = { day: '', phase: '', status: '', res: '', courier: '' };
+  const hudText = { day: '', phase: '', status: '', res: '', courier: '', summary: '' };
 
   // Keep the rank lists in step with the branch totals in army.troops. When men are
   // lost the greenest rank goes first; new branch soldiers join at rank 1.
@@ -1956,7 +1964,7 @@ export function createCampaign(opts = {}) {
     };
   }
   function mapBlocked() {
-    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || winOpen || defeatOpen || pausedOpen || talk.open;
+    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen || pausedOpen || talk.open;
   }
 
   // ---------- Settlement, enemy and save helpers
@@ -2636,6 +2644,7 @@ export function createCampaign(opts = {}) {
         smallEvents: { lastDay: lastSmallEventDay, aidCall: aidCall ? { ...aidCall } : null },
         crowns: Object.fromEntries(DIP_FACTIONS.filter((f) => crowns[f]).map((f) => [f, { ...crowns[f] }])),
         questsDone: [...questsDone],
+        chronicle: chronicle.map((d) => ({ day: d.day, items: [...d.items] })),
         lastReport,
         winShown,
         defeatOpen,
@@ -3081,6 +3090,18 @@ export function createCampaign(opts = {}) {
         rollOffers(p);
       }
     }
+    // Daily summary. Older saves have none.
+    chronicle = [];
+    if (Array.isArray(data.chronicle)) {
+      for (const d of data.chronicle) {
+        if (!d || !Array.isArray(d.items)) continue;
+        const items = d.items.filter((t) => typeof t === 'string' && t);
+        if (!items.length) continue;
+        chronicle.push({ day: Math.max(1, Math.floor(d.day || 1)), items: items.slice(0, 60) });
+      }
+      chronicle = chronicle.slice(-CHRONICLE_MAX_DAYS);
+    }
+    summaryUnread = 0;
     lastReport = data.lastReport || '';
     winShown = !!data.winShown;
     defeatOpen = !!data.defeatOpen;
@@ -3142,6 +3163,8 @@ export function createCampaign(opts = {}) {
     siegeOp = null;
     lastSmallEventDay = 0;
     aidCall = null;
+    chronicle = [];
+    summaryUnread = 0;
     for (const p of places) p.lord = null;
     contracts.active = [];
     contracts.seq = 0;
@@ -3164,6 +3187,8 @@ export function createCampaign(opts = {}) {
     diplomacyMsg = '';
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    $summaryPanel.classList.add('hidden');
+    summaryOpen = false;
     camZoom = 1;
     camFocus.x = MAP_CENTER.x;
     camFocus.z = MAP_CENTER.z;
@@ -3218,6 +3243,8 @@ export function createCampaign(opts = {}) {
     $partyPanel.classList.add('hidden');
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    $summaryPanel.classList.add('hidden');
+    summaryOpen = false;
     lettersOpen = false;
     lettersMsg = '';
     openPanelFor = null;
@@ -4398,6 +4425,10 @@ export function createCampaign(opts = {}) {
       const unread = unreadLetters();
       setText($courierBtn, 'courier', unread ? `Courier (${unread})` : 'Courier');
     }
+    if ($summaryLabel) {
+      setText($summaryLabel, 'summary', summaryUnread ? `Summary (${summaryUnread})` : 'Summary');
+      if ($summaryBtn) $summaryBtn.classList.toggle('unread', summaryUnread > 0);
+    }
     let status = 'On the open road';
     if (pausedOpen) status = 'Paused';
     else if (openPanelFor) status = `At ${openPanelFor.name}`;
@@ -5327,8 +5358,10 @@ export function createCampaign(opts = {}) {
     }
     for (const ap of allyParties) {
       const left = Math.max(0, ap.respawnDay - day);
+      const lv = loyaltyOf(ap.id);
+      const lcls = lv < LORD_LOYALTY_RULES.lowLoyalty ? 'sullen' : lv < LORD_LOYALTY_RULES.start ? 'cool' : 'loyal';
       const note = ap.alive ? `${warbandTotal(ap)} men` : `raising a new host, back in ${left} ${left === 1 ? 'day' : 'days'}`;
-      roster += `<div class="party-line"><span>Lord</span><b>${ap.name} · ${note} · loyal ${loyaltyOf(ap.id)}</b></div>`;
+      roster += `<div class="party-line"><span>Lord</span><b>${ap.name} · ${note} · <span class="loyal-tag ${lcls}">loyalty ${lv}/100 · ${loyaltyLabel(lv)}</span></b></div>`;
     }
     const foodBits = Object.keys(FOODS).filter((k) => (army.foodStock[k] || 0) > 0)
       .map((k) => `${FOODS[k].name} ×${army.foodStock[k]} (${foodDaysLeft(k)} ${foodDaysLeft(k) === 1 ? 'day' : 'days'})`);
@@ -5425,12 +5458,53 @@ export function createCampaign(opts = {}) {
     if (ordersFor) renderOrdersPanel();
     if (diplomacyOpen) renderDiplomacyPanel();
     if (lettersOpen) renderCourierPanel();
+    if (summaryOpen) renderSummaryPanel();
     if (talk.open) renderTalkPanel();
+  }
+
+  // ---------------------------------------------------------- Summary
+  // Every new day writes its news here, so the player can read it later. The toast at
+  // the start of a new day only gives the count; the Summary keeps the full record.
+  function addChronicleDay(dayNo, items) {
+    if (!items.length) return;
+    chronicle.push({ day: dayNo, items: items.slice(0, 60) });
+    if (chronicle.length > CHRONICLE_MAX_DAYS) chronicle.splice(0, chronicle.length - CHRONICLE_MAX_DAYS);
+    if (!summaryOpen) summaryUnread += 1;
+  }
+  function renderSummaryPanel() {
+    if (!chronicle.length) {
+      $summaryList.innerHTML = '<div class="party-inv-empty">Nothing recorded yet. Each new day writes its news here.</div>';
+      return;
+    }
+    let html = '';
+    for (let i = chronicle.length - 1; i >= 0; i -= 1) {
+      const d = chronicle[i];
+      html += `<div class="summary-day"><div class="summary-day-title">Day ${d.day}</div><ul class="summary-items">` +
+        d.items.map((t) => `<li>${escHtml(t)}</li>`).join('') + '</ul></div>';
+    }
+    $summaryList.innerHTML = html;
+  }
+  function openSummary() {
+    if (!active || pausedOpen || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || lettersOpen) return false;
+    summaryOpen = true;
+    summaryUnread = 0;
+    sfxc('page');
+    $summaryPanel.classList.remove('hidden');
+    renderSummaryPanel();
+    updateHud();
+    return true;
+  }
+  function closeSummary() {
+    if (!summaryOpen) return false;
+    summaryOpen = false;
+    sfxc('click');
+    $summaryPanel.classList.add('hidden');
+    return true;
   }
 
   // Pause on the map: time and war parties stop until you resume.
   function openPause() {
-    if (!active || openPanelFor || ordersFor || partyOpen || diplomacyOpen || lettersOpen || winOpen || defeatOpen || pausedOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen || pausedOpen) return false;
     pausedOpen = true;
     sfxc('page');
     const el = $('camp-pause');
@@ -5452,7 +5526,7 @@ export function createCampaign(opts = {}) {
   }
 
   function openParty() {
-    if (!active || pausedOpen || openPanelFor || ordersFor || diplomacyOpen || lettersOpen) return;
+    if (!active || pausedOpen || openPanelFor || ordersFor || diplomacyOpen || lettersOpen || summaryOpen) return;
     partyOpen = true;
     sfxc('page');
     $partyPanel.classList.remove('hidden');
@@ -5531,7 +5605,7 @@ export function createCampaign(opts = {}) {
   }
 
   function openOrders(ap) {
-    if (!active || openPanelFor || partyOpen || diplomacyOpen || lettersOpen || !ap) return false;
+    if (!active || openPanelFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || !ap) return false;
     ordersFor = ap;
     ordersMsg = '';
     sfxc('page');
@@ -6073,7 +6147,7 @@ export function createCampaign(opts = {}) {
     if ($diplomacyStatus) $diplomacyStatus.textContent = diplomacyMsg;
   }
   function openDiplomacy() {
-    if (!active || openPanelFor || ordersFor || partyOpen || lettersOpen || winOpen || defeatOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen) return false;
     diplomacyOpen = true;
     diplomacyMsg = '';
     sfxc('page');
@@ -7385,7 +7459,7 @@ export function createCampaign(opts = {}) {
     return changed;
   }
   function openCourier() {
-    if (!active || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || summaryOpen) return false;
     lettersOpen = true;
     lettersTab = 'inbox';
     lettersTo = null;
@@ -8860,7 +8934,11 @@ export function createCampaign(opts = {}) {
     const siegeMsg = resolveSieges();
     if (siegeMsg) parts.push(siegeMsg);
     sfxc('bell');
-    showToast(parts.join(' '));
+    const updates = parts.slice(1).filter(Boolean);
+    addChronicleDay(day, updates);
+    if (updates.length) {
+      showToast(`Day ${day}: ${updates.length} ${updates.length === 1 ? 'update' : 'updates'}. Click Summary at the top to read them.`);
+    }
     updateLabelStates();
     refreshPanels();
     save();
@@ -9196,6 +9274,8 @@ export function createCampaign(opts = {}) {
   $('diplomacy-close-btn').addEventListener('click', () => closeDiplomacy());
   if ($courierBtn) $courierBtn.addEventListener('click', () => openCourier());
   $('courier-close-btn').addEventListener('click', () => closeCourier());
+  if ($summaryBtn) $summaryBtn.addEventListener('click', () => openSummary());
+  $('summary-close-btn').addEventListener('click', () => closeSummary());
   $courierActions.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-letter]');
     if (!btn || btn.disabled || !lettersOpen) return;
@@ -9318,6 +9398,7 @@ export function createCampaign(opts = {}) {
     $ordersPanel.classList.add('hidden');
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    $summaryPanel.classList.add('hidden');
     const talkElIn = $('talk-panel');
     if (talkElIn) talkElIn.classList.add('hidden');
     showTalkModel(null);
@@ -9333,6 +9414,7 @@ export function createCampaign(opts = {}) {
     lettersTab = 'inbox';
     lettersTo = null;
     lettersMsg = '';
+    summaryOpen = false;
     pausedOpen = false;
     const campPauseEl = $('camp-pause');
     if (campPauseEl) campPauseEl.classList.add('hidden');
@@ -9372,6 +9454,7 @@ export function createCampaign(opts = {}) {
     $ordersPanel.classList.add('hidden');
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
+    $summaryPanel.classList.add('hidden');
     const talkElOut = $('talk-panel');
     if (talkElOut) talkElOut.classList.add('hidden');
     showTalkModel(null);
@@ -9390,6 +9473,7 @@ export function createCampaign(opts = {}) {
     lettersTab = 'inbox';
     lettersTo = null;
     lettersMsg = '';
+    summaryOpen = false;
     pausedOpen = false;
     const campPauseEl = $('camp-pause');
     if (campPauseEl) campPauseEl.classList.add('hidden');
@@ -9405,6 +9489,7 @@ export function createCampaign(opts = {}) {
     if (closeWin()) return true;
     if (closeParty()) return true;
     if (closeOrders()) return true;
+    if (closeSummary()) return true;
     if (closeCourier()) return true;
     if (closeDiplomacy()) return true;
     if (closeTown()) return true;
@@ -9500,6 +9585,9 @@ export function createCampaign(opts = {}) {
         cost: COMPANIONS[id].cost, hired: !!companions[id],
       })),
       partyOpen,
+      summaryOpen,
+      summaryUnread,
+      summary: chronicle.map((d) => ({ day: d.day, items: [...d.items] })),
       winOpen,
       defeatOpen,
       defeatBy,

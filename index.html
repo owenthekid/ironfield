@@ -114,10 +114,11 @@
         <span id="camp-status">On the open road</span>
         <span id="camp-res">260 gold · 26 food · 18 troops</span>
       </div>
-      <div id="camp-clock" class="camp-chip">
+      <button id="camp-clock" class="camp-chip" type="button" title="Read what happened each day">
         <span id="camp-day">Day 1</span>
         <span id="camp-phase">Morning</span>
-      </div>
+        <span id="camp-summary-label">Summary</span>
+      </button>
       <div id="camp-alert" class="hidden"></div>
       <div id="camp-topright">
         <div id="camp-zoom-btns">
@@ -133,8 +134,8 @@
       <div id="camp-toast"></div>
       <div id="camp-legend"></div>
       <div id="camp-hint">
-        <span class="kbd-note">Click the ground or a settlement to ride there. Click a war party to meet it: talk or attack. Click your captains to give orders. Scroll or press + / − to zoom; drag to look around. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes. Enemy war parties stay hidden until your riders spot them.</span>
-        <span class="touch-note">Tap the ground or a settlement to ride there. Tap a war party to meet it: talk or attack. Tap your captains to give orders or Pause to stop time. Pinch or press + / − to zoom; drag to look around. Enemy war parties stay hidden until your riders spot them.</span>
+        <span class="kbd-note">Click the ground or a settlement to ride there. Click a war party to meet it: talk or attack. Click your captains to give orders. Scroll or press + / − to zoom; drag to look around. Click the day at the top to read what happened each day. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes. Enemy war parties stay hidden until your riders spot them.</span>
+        <span class="touch-note">Tap the ground or a settlement to ride there. Tap a war party to meet it: talk or attack. Tap your captains to give orders or Pause to stop time. Pinch or press + / − to zoom; drag to look around. Tap the day at the top to read what happened each day. Enemy war parties stay hidden until your riders spot them.</span>
       </div>
     </div>
 
@@ -191,6 +192,17 @@
       </div>
     </div>
 
+    <div id="summary-panel" class="overlay hidden">
+      <div class="panel orders-panel summary-panel">
+        <div class="eyebrow">The Chronicle · The Grey</div>
+        <h1>Summary</h1>
+        <p class="lede">Everything that changed on each new day, newest first. The record keeps the last 30 days.</p>
+        <div id="summary-list" class="summary-list"></div>
+        <button id="summary-close-btn" class="btn" type="button">Close</button>
+        <div class="footnote">Each new day writes its news here: taxes, food, work finished and grain from mills, feasts and tournaments, letters, loyalty, raids and sieges. The toast at the start of a new day tells you how many updates there are; click the day at the top of the map to read them all.</div>
+      </div>
+    </div>
+
     <div id="talk-panel" class="overlay hidden">
       <div class="panel talk-panel">
         <div class="talk-body">
@@ -243,7 +255,7 @@
         </div>
         <div class="party-report" id="party-report"></div>
         <button id="party-close-btn" class="btn" type="button">Close</button>
-        <div class="footnote">Food is eaten every day: the food that spoils soonest is eaten first. Each kind of food keeps for a set number of days before it goes stale, so cheap bread spoils fast and grain keeps for weeks. Equip gear here: your weapon and armor change how you fight. Sell goods and prisoners in your towns. Your contracts and royal quests are listed here. Companions ride with you and lend you their talent; talk to them here. A companion’s level rises with won battles and with letters carried by hand. Each lord’s loyalty is shown in your roster: a sullen lord stays home, and a lord with no loyalty leaves for a rival king.</div>
+        <div class="footnote">Food is eaten every day: the food that spoils soonest is eaten first. Each kind of food keeps for a set number of days before it goes stale, so cheap bread spoils fast and grain keeps for weeks. Equip gear here: your weapon and armor change how you fight. Sell goods and prisoners in your towns. Your contracts and royal quests are listed here. Companions ride with you and lend you their talent; talk to them here. A companion’s level rises with won battles and with letters carried by hand. Each lord’s loyalty (a number out of 100, with a word) is shown in your roster: a sullen lord stays home, and a lord with no loyalty leaves for a rival king.</div>
       </div>
     </div>
 
