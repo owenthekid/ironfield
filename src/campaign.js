@@ -15,7 +15,7 @@ import {
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
   COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
-  OUTLAW_PARTIES, OUTLAW_RULES,
+  OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,21 +58,25 @@ function hashStr(s) {
 // ------------------------------------------------------------ Map layout
 const PAD_H = 0.14;
 const S = MAP_SPREAD; // the whole land is spread out by this factor
-// The map is bigger than before: it reaches east and north for the desert of Sahra.
+// The map reaches east for the forest isle of Sylvanor and south for the snows of Normark.
 // These edges are in base units; every world coordinate is multiplied by S.
 const MAP_X0 = -520;
-const MAP_X1 = 860;
+const MAP_X1 = 1080;
 const MAP_Z0 = -650;
-const MAP_Z1 = 410;
+const MAP_Z1 = 700;
 const MAP_W = (MAP_X1 - MAP_X0) * S; // painted ground plane size (x and z)
 const MAP_D = (MAP_Z1 - MAP_Z0) * S;
 const MAP_CENTER = new THREE.Vector3(((MAP_X0 + MAP_X1) / 2) * S, 0, ((MAP_Z0 + MAP_Z1) / 2) * S);
 // The north-east desert of the Sultanate of Sahra, in world units.
 const DESERT = { x: 620 * S, z: -465 * S, rx: 215 * S, rz: 175 * S, seed: 1.3 };
+// The eastern sea, the forest island of Sylvanor in it, and the snowy south of Normark.
+const SEA = { x: 735 * S, z: 100 * S, rx: 228 * S, rz: 300 * S, seed: 3.4, sea: true };
+const FOREST_ISLE = { x: 775 * S, z: 100 * S, rx: 112 * S, rz: 180 * S, seed: 6.2 };
+const SNOW = { x: 20 * S, z: 525 * S, rx: 400 * S, rz: 175 * S, seed: 5.6 };
 // Lakes and the eastern sea. Each one has an uneven, natural outline.
 const LAKES = [
   { x: -450 * S, z: -320 * S, rx: 70 * S, rz: 30 * S, seed: 2.1 }, // northern lake by Black Hill
-  { x: 510 * S, z: 70 * S, rx: 72 * S, rz: 160 * S, seed: 3.4, sea: true }, // eastern sea by Port Blackwater and Aquari
+  SEA, // the eastern sea by Port Blackwater, Aquari and the forest isle
   { x: 592 * S, z: -438 * S, rx: 15 * S, rz: 10 * S, seed: 4.7, oasis: true }, // oasis beside Qasr Sahra
 ];
 // Land and water outlines: the radius changes gently all around, so no shape is a plain oval.
@@ -91,6 +95,24 @@ function inBlob(x, z, b, grow = 0) {
 }
 function inDesert(x, z, grow = 0) {
   return inBlob(x, z, DESERT, grow);
+}
+function inForestIsle(x, z, grow = 0) {
+  return inBlob(x, z, FOREST_ISLE, grow);
+}
+function inSnow(x, z, grow = 0) {
+  return inBlob(x, z, SNOW, grow);
+}
+// Open sea: water of the eastern sea that is not the forest island.
+function inSeaWater(x, z) {
+  return inBlob(x, z, SEA) && !inForestIsle(x, z, -6 * S);
+}
+// True for a point on the forest island (its settlements, war parties and camps).
+function onIsland(x, z) {
+  return inForestIsle(x, z, 16 * S);
+}
+// Two points lie on the same landmass (both on the forest isle, or both on the mainland).
+function sameLand(x1, z1, x2, z2) {
+  return onIsland(x1, z1) === onIsland(x2, z2);
 }
 // Trace the same outline on the painted ground. cx, cy, rx, ry are in canvas pixels.
 function blobPath(g, cx, cy, rx, ry, seed, scale = 1, steps = 80) {
@@ -259,6 +281,51 @@ function groundTexture() {
     g.restore();
   }
 
+  // The snowy south of Normark: white snow, soft drifts and blue ice tarns.
+  {
+    const sx = px(SNOW.x);
+    const sy = py(SNOW.z);
+    const srx = (SNOW.rx / MAP_W) * 1024 * 1.14;
+    const sry = (SNOW.rz / MAP_D) * 800 * 1.14;
+    for (let k = 8; k >= 1; k -= 1) {
+      blobPath(g, sx, sy, srx, sry, SNOW.seed, 1 + k * 0.011);
+      g.fillStyle = 'rgba(232,240,246,0.14)';
+      g.fill();
+    }
+    blobPath(g, sx, sy, srx, sry, SNOW.seed, 1);
+    g.fillStyle = 'rgba(232,240,246,0.94)';
+    g.fill();
+    g.save();
+    blobPath(g, sx, sy, srx, sry, SNOW.seed, 1);
+    g.clip();
+    g.fillStyle = 'rgba(232,240,246,0.94)';
+    g.fillRect(0, 0, 1024, 800);
+    const snowTones = ['rgba(255,255,255,0.5)', 'rgba(206,222,234,0.5)', 'rgba(190,212,228,0.42)', 'rgba(178,204,222,0.35)'];
+    for (let i = 0; i < 150; i += 1) {
+      const x = rand() * 1024;
+      const y = rand() * 800;
+      const r = 16 + rand() * 64;
+      g.fillStyle = snowTones[(rand() * snowTones.length) | 0];
+      g.beginPath();
+      g.ellipse(x, y, r, r * (0.28 + rand() * 0.32), (rand() - 0.5) * 0.5, 0, TAU);
+      g.fill();
+    }
+    for (let i = 0; i < 22; i += 1) {
+      const x = rand() * 1024;
+      const y = rand() * 800;
+      const r = 10 + rand() * 34;
+      g.fillStyle = 'rgba(150,190,214,0.55)';
+      g.beginPath();
+      g.ellipse(x, y, r, r * (0.4 + rand() * 0.3), rand() * 3.14, 0, TAU);
+      g.fill();
+    }
+    for (let i = 0; i < 900; i += 1) {
+      g.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.55)' : 'rgba(196,214,228,0.4)';
+      g.fillRect(rand() * 1024, rand() * 800, 2, 2);
+    }
+    g.restore();
+  }
+
   // Worn ground around each settlement.
   for (const s of SETTLEMENTS) {
     const x = px(s.x);
@@ -312,6 +379,53 @@ function groundTexture() {
       g.stroke();
     }
     g.restore();
+  }
+
+  // The forest island of Sylvanor: pale shore, deep green forest floor and tree clumps.
+  {
+    const ix = px(FOREST_ISLE.x);
+    const iy = py(FOREST_ISLE.z);
+    const irx = (FOREST_ISLE.rx / MAP_W) * 1024;
+    const iry = (FOREST_ISLE.rz / MAP_D) * 800;
+    blobPath(g, ix, iy, irx, iry, FOREST_ISLE.seed, 1.09);
+    g.fillStyle = 'rgba(206,190,148,0.95)';
+    g.fill();
+    blobPath(g, ix, iy, irx, iry, FOREST_ISLE.seed, 1);
+    g.fillStyle = '#4e7a3f';
+    g.fill();
+    g.save();
+    blobPath(g, ix, iy, irx, iry, FOREST_ISLE.seed, 0.98);
+    g.clip();
+    const forestTones = ['rgba(92,134,66,0.6)', 'rgba(58,98,52,0.55)', 'rgba(116,150,74,0.45)', 'rgba(44,82,46,0.5)'];
+    for (let i = 0; i < 150; i += 1) {
+      const x = ix + (rand() - 0.5) * irx * 2.2;
+      const y = iy + (rand() - 0.5) * iry * 2.2;
+      const r = 8 + rand() * 30;
+      g.fillStyle = forestTones[(rand() * forestTones.length) | 0];
+      g.beginPath();
+      g.ellipse(x, y, r, r * (0.5 + rand() * 0.4), rand() * 3.14, 0, TAU);
+      g.fill();
+    }
+    for (let i = 0; i < 500; i += 1) {
+      g.fillStyle = rand() > 0.5 ? 'rgba(140,176,96,0.4)' : 'rgba(36,70,40,0.4)';
+      g.fillRect(ix + (rand() - 0.5) * irx * 2, iy + (rand() - 0.5) * iry * 2, 2, 2);
+    }
+    g.restore();
+    // Worn ground around the island settlements sits on top of the forest floor.
+    for (const s of SETTLEMENTS) {
+      if (!onIsland(s.x, s.z)) continue;
+      const x = px(s.x);
+      const y = py(s.z);
+      const r = s.kind === 'town' ? 84 : 44;
+      const grad = g.createRadialGradient(x, y, 2, x, y, r);
+      grad.addColorStop(0, 'rgba(178,156,110,0.75)');
+      grad.addColorStop(0.6, 'rgba(170,150,102,0.4)');
+      grad.addColorStop(1, 'rgba(170,150,102,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(x, y, r, 0, TAU);
+      g.fill();
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -441,14 +555,14 @@ export function createCampaign(opts = {}) {
   // ---------- Mountains behind Azarath, low hills along the far edges
   const hRand = makeRng(555);
   const hills = [];
-  for (let i = 0; i < 20; i += 1) {
-    hills.push({ x: (-540 + i * 56 + (hRand() - 0.5) * 24) * S, z: (372 + hRand() * 36) * S, r: (34 + hRand() * 22) * S, h: (10 + hRand() * 12) * 0.8 });
+  for (let i = 0; i < 26; i += 1) {
+    hills.push({ x: (-540 + i * 62 + (hRand() - 0.5) * 24) * S, z: (674 + hRand() * 18) * S, r: (24 + hRand() * 16) * S, h: (10 + hRand() * 12) * 0.8 });
   }
   for (let i = 0; i < 9; i += 1) {
     hills.push({ x: (-505 - hRand() * 33) * S, z: (-300 + i * 75 + hRand() * 20) * S, r: (32 + hRand() * 18) * S, h: (10 + hRand() * 11) * 0.8 });
   }
-  for (let i = 0; i < 4; i += 1) {
-    hills.push({ x: (120 + i * 70 + hRand() * 15) * S, z: (374 + hRand() * 18) * S, r: (26 + hRand() * 13) * S, h: (8 + hRand() * 7) * 0.8 });
+  for (let i = 0; i < 5; i += 1) {
+    hills.push({ x: (110 + i * 66 + hRand() * 15) * S, z: (668 + hRand() * 14) * S, r: (22 + hRand() * 12) * S, h: (8 + hRand() * 7) * 0.8 });
   }
   const mountains = [];
   for (let i = 0; i < 16; i += 1) {
@@ -457,6 +571,16 @@ export function createCampaign(opts = {}) {
       z: (-362 - hRand() * 22) * S,
       r: (18 + hRand() * 11) * S,
       h: 34 + hRand() * 22,
+      rot: hRand() * 6,
+    });
+  }
+  // Snow peaks along the south edge of Normark.
+  for (let i = 0; i < 14; i += 1) {
+    mountains.push({
+      x: (-430 + i * 66 + (hRand() - 0.5) * 22) * S,
+      z: (652 + hRand() * 20) * S,
+      r: (16 + hRand() * 10) * S,
+      h: 30 + hRand() * 20,
       rot: hRand() * 6,
     });
   }
@@ -544,14 +668,14 @@ export function createCampaign(opts = {}) {
     if (inDesert(x, z, -18 * S)) return false;
     for (const p of places) if (Math.hypot(x - p.x, z - p.z) < p.radius + 6.3 + margin) return false;
     for (const pt of roadPts) if (Math.hypot(x - pt.x, z - pt.z) < 3.3) return false;
-    for (const l of LAKES) if (inBlob(x, z, l, 5)) return false;
+    for (const l of LAKES) if (inBlob(x, z, l, 5) && !inForestIsle(x, z, -10 * S)) return false;
     for (const hl of hills) if (Math.hypot(x - hl.x, z - hl.z) < hl.r + 1.5) return false;
     for (const mt of mountains) if (Math.hypot(x - mt.x, z - mt.z) < mt.r * 1.3 + 3) return false;
     return true;
   };
   const addTree = (x, z) => {
-    if (trees.length >= 2600 || !treeOk(x, z)) return;
-    const isPine = tRand() > 0.42;
+    if (trees.length >= 3400 || !treeOk(x, z)) return;
+    const isPine = inSnow(x, z, -10 * S) ? true : tRand() > 0.42;
     trees.push({ x, z, isPine, h: (isPine ? 3.3 + tRand() * 2.6 : 2.9 + tRand() * 2.2) * 1.35, rot: tRand() * 6 });
   };
   const treeSpanX = (MAP_X1 - MAP_X0 - 90) * S;
@@ -564,6 +688,14 @@ export function createCampaign(opts = {}) {
     for (let i = 0; i < n; i += 1) addTree(cx + (tRand() - 0.5) * 50, cz + (tRand() - 0.5) * 44);
   }
   for (let i = 0; i < 1300; i += 1) addTree((MAP_X0 + 45) * S + tRand() * treeSpanX, (MAP_Z0 + 45) * S + tRand() * treeSpanZ);
+  // Dense woods on the Sylvanor isle.
+  for (let c = 0; c < 60; c += 1) {
+    const cx = FOREST_ISLE.x + (tRand() - 0.5) * FOREST_ISLE.rx * 1.4;
+    const cz = FOREST_ISLE.z + (tRand() - 0.5) * FOREST_ISLE.rz * 1.4;
+    if (!treeOk(cx, cz, 3.5)) continue;
+    const n = 4 + Math.floor(tRand() * 5);
+    for (let i = 0; i < n; i += 1) addTree(cx + (tRand() - 0.5) * 40, cz + (tRand() - 0.5) * 36);
+  }
   {
     const pineCount = trees.filter((t) => t.isPine).length;
     const leafCount = trees.length - pineCount;
@@ -757,6 +889,52 @@ export function createCampaign(opts = {}) {
       }
       g.fillStyle = f.deep;
       g.beginPath(); g.arc(80, 48, 8, 0, TAU); g.fill();
+    } else if (emblem === 'tree') {
+      // Green field with a gold oak tree.
+      g.fillStyle = f.color;
+      g.fillRect(0, 0, 160, 96);
+      g.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+      g.lineWidth = 6;
+      g.strokeRect(3, 3, 154, 90);
+      g.fillStyle = '#6b4a2a';
+      g.fillRect(74, 56, 12, 26);
+      g.fillStyle = '#e2c15e';
+      for (const [cx2, cy2, r] of [[80, 40, 20], [62, 50, 14], [98, 50, 14], [70, 30, 13], [90, 30, 13]]) {
+        g.beginPath();
+        g.arc(cx2, cy2, r, 0, TAU);
+        g.fill();
+      }
+      g.fillStyle = f.deep;
+      g.beginPath();
+      g.arc(80, 42, 5, 0, TAU);
+      g.fill();
+    } else if (emblem === 'snowflake') {
+      // Ice-blue field with a white snowflake.
+      g.fillStyle = f.color;
+      g.fillRect(0, 0, 160, 96);
+      g.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      g.lineWidth = 4;
+      g.strokeRect(5, 5, 150, 86);
+      g.strokeStyle = '#f4f9fc';
+      g.lineCap = 'round';
+      g.lineWidth = 6;
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * TAU;
+        g.beginPath();
+        g.moveTo(80, 48);
+        g.lineTo(80 + Math.cos(a) * 30, 48 + Math.sin(a) * 30);
+        g.stroke();
+        for (const s of [-0.6, 0.6]) {
+          g.beginPath();
+          g.moveTo(80 + Math.cos(a) * 19, 48 + Math.sin(a) * 19);
+          g.lineTo(80 + Math.cos(a + s) * 27, 48 + Math.sin(a + s) * 27);
+          g.stroke();
+        }
+      }
+      g.fillStyle = f.deep;
+      g.beginPath();
+      g.arc(80, 48, 6, 0, TAU);
+      g.fill();
     } else {
       g.fillStyle = f.color;
       g.fillRect(0, 0, 160, 96);
@@ -889,6 +1067,37 @@ export function createCampaign(opts = {}) {
   partyModel.root.scale.setScalar(3.2);
   attachRiderFigure(partyModel, 'owen', { height: 1.24, y: 0.06 });
   scene.add(partyModel.root);
+  // ---------- Boat token: sails the party across the eastern sea once a boat is built
+  const boatModel = new THREE.Group();
+  {
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2c });
+    const trimMat = new THREE.MeshLambertMaterial({ color: 0xc4a36a });
+    const sailMat = new THREE.MeshLambertMaterial({ color: 0xf2ece0, side: THREE.DoubleSide });
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.0), hullMat);
+    hull.position.y = 0.31;
+    boatModel.add(hull);
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 4), hullMat);
+    bow.rotation.x = Math.PI / 2;
+    bow.rotation.z = Math.PI / 4;
+    bow.position.set(0, 0.31, 2.55);
+    bow.scale.set(1.2, 1, 0.62);
+    boatModel.add(bow);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 3.2), trimMat);
+    deck.position.y = 0.64;
+    boatModel.add(deck);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.2, 8), hullMat);
+    mast.position.set(0, 2.2, -0.1);
+    boatModel.add(mast);
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), sailMat);
+    sail.position.set(0, 2.35, 0.02);
+    boatModel.add(sail);
+    const sailMark = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.06), new THREE.MeshLambertMaterial({ color: 0xb62d2a }));
+    sailMark.position.set(0, 2.4, 0.05);
+    boatModel.add(sailMark);
+    boatModel.scale.setScalar(2.4);
+    boatModel.visible = false;
+    scene.add(boatModel);
+  }
   const partyColor = new THREE.Color(fallbackFaction.color);
   const partyRing = new THREE.Mesh(
     new THREE.RingGeometry(1.7, 2.15, 32),
@@ -907,7 +1116,7 @@ export function createCampaign(opts = {}) {
   scene.add(destRing);
 
   const home = byId.get(PARTY.startTown) || places[0];
-  const party = { x: home.x, z: home.z + home.radius + 1.8, yaw: 0, moving: false, speed: 0 };
+  const party = { x: home.x, z: home.z + home.radius + 1.8, yaw: 0, moving: false, speed: 0, onWater: false };
   let partyPhase = 0;
 
   // ---------- Labels and HUD
@@ -988,7 +1197,7 @@ export function createCampaign(opts = {}) {
 
   // ---------- War parties on the map
   // Each warband has a mounted model, a colored ring and a clickable label. Enemy warbands ride
-  // for Atland, Azarath and Sahra. Your own lords (Lord Noah Cross, Lord Amin Luma) ride for
+  // each rival kingdom. Your own lords (Lord Noah Cross, Lord Amin Luma) ride for
   // the Grey and hunt the kingdom's enemies.
   function makeWarband(def, isAlly) {
     const f = FACTIONS[def.faction] || fallbackFaction;
@@ -1093,13 +1302,15 @@ export function createCampaign(opts = {}) {
   }
   function pickCaravanDest(c) {
     const R = CARAVAN_RULES;
-    const own = places.filter((p) => p.kind === 'town' && p.owner === c.faction);
+    // A caravan keeps to its own landmass: it cannot cross the sea.
+    const here = (p) => sameLand(c.x, c.z, p.x, p.z);
+    const own = places.filter((p) => p.kind === 'town' && p.owner === c.faction && here(p));
     let pool = own;
     if (Math.random() < R.crossShare) {
-      const other = places.filter((p) => p.kind === 'town' && p.owner !== c.faction);
+      const other = places.filter((p) => p.kind === 'town' && p.owner !== c.faction && here(p));
       if (other.length) pool = other;
     }
-    if (!pool.length) pool = places.filter((p) => p.kind === 'town');
+    if (!pool.length) pool = places.filter((p) => p.kind === 'town' && here(p));
     const fresh = pool.filter((p) => Math.hypot(p.x - c.x, p.z - c.z) > 24);
     const list = fresh.length ? fresh : pool;
     const pick = list[Math.floor(Math.random() * list.length)];
@@ -1270,6 +1481,9 @@ export function createCampaign(opts = {}) {
     weapon: START.weapon,
     armor: START.armor,
   };
+  // Boat built by a shipwright in a port town. With a boat the party can cross the sea.
+  const boat = { owned: false, order: null }; // order: { portId, readyDay }
+  let boatWarned = false;
   let questsDone = []; // ids of royal quests already paid out
   const contracts = { active: [], seq: 0 }; // town contracts you have accepted
   // Diplomacy with the rival kingdoms. Each one is at war, at peace or allied with the
@@ -1283,7 +1497,7 @@ export function createCampaign(opts = {}) {
     }
   }
   resetDiplomacy();
-  // Relations between the rival kingdoms themselves (Atland, Azarath and Sahra). Each pair
+  // Relations between the rival kingdoms themselves. Each pair
   // is at war, at peace or allied, with its own favour. Their war parties act on these wars.
   const rivalDip = {};
   function rivalKey(a, b) {
@@ -2161,7 +2375,7 @@ export function createCampaign(opts = {}) {
   // Where a rival lord marches: first to take back his own capital, then Grey City,
   // then any other town you hold. With no town of yours left he raids your villages.
   function lordTarget(ep) {
-    const mineTowns = places.filter((p) => p.kind === 'town' && p.owner === PLAYER_FACTION);
+    const mineTowns = places.filter((p) => p.kind === 'town' && p.owner === PLAYER_FACTION && sameLand(ep.x, ep.z, p.x, p.z));
     const own = mineTowns.find((p) => p.faction === ep.faction);
     if (own) return own;
     const gc = greyCity();
@@ -2620,6 +2834,7 @@ export function createCampaign(opts = {}) {
           weapon: army.weapon,
           armor: army.armor,
         },
+        boat: { owned: boat.owned, order: boat.order ? { ...boat.order } : null },
         places: places.map((p) => ({
           id: p.id, owner: p.owner, captured: p.captured, raidedDay: p.raidedDay, desc: p.desc, garrison: garrisonTroops(p),
           offers: (p.offers || []).map((c) => ({ ...c })),
@@ -2842,6 +3057,17 @@ export function createCampaign(opts = {}) {
       party.z = clamp((data.party.z || 0) * coordScale, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
       party.yaw = data.party.yaw || 0;
     }
+    // Boat. Older saves have none.
+    boat.owned = false;
+    boat.order = null;
+    boatWarned = false;
+    if (data.boat && typeof data.boat === 'object') {
+      boat.owned = !!data.boat.owned;
+      const bo = data.boat.order;
+      const bp = bo && bo.portId ? byId.get(bo.portId) : null;
+      if (!boat.owned && bp && bp.port) boat.order = { portId: bp.id, readyDay: Math.max(1, Math.floor(bo.readyDay || 1)) };
+    }
+    party.onWater = boat.owned && inSeaWater(party.x, party.z);
     if (data.army) {
       army.gold = Math.max(0, data.army.gold || 0);
       army.foodStock = {};
@@ -3188,11 +3414,15 @@ export function createCampaign(opts = {}) {
     contracts.seq = 0;
     questsDone = [];
     for (const p of places) if (p.kind === 'town' && p.owner === PLAYER_FACTION) rollOffers(p);
+    boat.owned = false;
+    boat.order = null;
+    boatWarned = false;
     party.x = home.x;
     party.z = home.z + home.radius + 1.8;
     party.yaw = 0;
     party.moving = false;
     party.speed = 0;
+    party.onWater = false;
     dest = null;
     destRing.visible = false;
     atTown = null;
@@ -3219,7 +3449,7 @@ export function createCampaign(opts = {}) {
     encounterCooldown = 0;
     clearMapPointers();
     // A new campaign opens in peace. Tell the player how to start a war.
-    lastReport = 'All four kingdoms are at peace. Open Diplomacy when you are ready to declare war, or attack a war party on the road.';
+    lastReport = 'All the kingdoms are at peace. Open Diplomacy when you are ready to declare war, or attack a war party on the road.';
     pendingReport = lastReport;
     townMsg = '';
     $panel.classList.add('hidden');
@@ -3413,8 +3643,15 @@ export function createCampaign(opts = {}) {
     const dist = Math.hypot(dx, dz);
     if (dist < 0.001) return;
     const step = Math.min(speed * dt, dist);
-    ep.x = clamp(ep.x + (dx / dist) * step, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
-    ep.z = clamp(ep.z + (dz / dist) * step, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+    const nx = clamp(ep.x + (dx / dist) * step, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+    const nz = clamp(ep.z + (dz / dist) * step, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+    // No war party or caravan sails: the open sea stops them at the shore.
+    if (inSeaWater(nx, nz)) {
+      ep.speedNow = 0;
+      return;
+    }
+    ep.x = nx;
+    ep.z = nz;
     const wantYaw = Math.atan2(dx, dz);
     ep.yaw += clamp(wrapAngle(wantYaw - ep.yaw), -4 * dt, 4 * dt);
     ep.speedNow = speed;
@@ -3425,6 +3662,7 @@ export function createCampaign(opts = {}) {
     let bd = range;
     for (const o of warbands()) {
       if (o === w || !o.alive || !factionsAtWar(w.faction, o.faction) || o.state === 'siege') continue;
+      if (!sameLand(w.x, w.z, o.x, o.z)) continue;
       const d = Math.hypot(o.x - w.x, o.z - w.z);
       if (d < bd) {
         bd = d;
@@ -3469,6 +3707,7 @@ export function createCampaign(opts = {}) {
       let bd = CAPITAL_AID_RANGE;
       for (const q of places) {
         if (q.kind !== 'town' || q.owner !== PLAYER_FACTION) continue;
+        if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
         if (!enemyParties.some((e) => e.alive && e.state === 'siege' && e.targetId === q.id)) continue;
         const d = Math.hypot(q.x - ep.x, q.z - ep.z);
         if (d <= bd) {
@@ -3502,6 +3741,7 @@ export function createCampaign(opts = {}) {
     for (const o of warbands()) {
       if (o === ep || !o.alive || o.state === 'siege') continue;
       if (!factionsAtWar(ep.faction, o.faction) || isFriendlyWarband(o)) continue;
+      if (!sameLand(ep.x, ep.z, o.x, o.z)) continue;
       if (!wantsFight(ep, warbandStrength(o))) continue;
       const d = Math.hypot(o.x - ep.x, o.z - ep.z);
       if (d <= ALLY_HUNT_RANGE && d < fd) {
@@ -3519,6 +3759,7 @@ export function createCampaign(opts = {}) {
     let vd = Infinity;
     for (const q of places) {
       if (q.kind !== 'village' || q.owner === PLAYER_FACTION || !factionsAtWar(ep.faction, q.owner) || isRaided(q)) continue;
+      if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
       const d = Math.hypot(q.x - ep.x, q.z - ep.z);
       if (d < vd) {
         vd = d;
@@ -3571,7 +3812,7 @@ export function createCampaign(opts = {}) {
     let v = ep.targetId ? byId.get(ep.targetId) : null;
     if (v && (v.kind !== 'village' || !foes.includes(v.owner))) v = null;
     if (!v) {
-      const all = places.filter((q) => q.kind === 'village' && foes.includes(q.owner) && q.owner !== PLAYER_FACTION);
+      const all = places.filter((q) => q.kind === 'village' && foes.includes(q.owner) && q.owner !== PLAYER_FACTION && sameLand(ep.x, ep.z, q.x, q.z));
       const fresh = all.filter((q) => !isRaided(q) && q.id !== ep.lastRaidId);
       const pool = fresh.length ? fresh : all;
       let bd = Infinity;
@@ -3758,6 +3999,7 @@ export function createCampaign(opts = {}) {
       let cd = R.robSeekRange;
       for (const cv of caravans) {
         if (!cv.alive) continue;
+        if (!sameLand(ep.x, ep.z, cv.x, cv.z)) continue;
         const d = Math.hypot(cv.x - ep.x, cv.z - ep.z);
         if (d < cd) {
           cd = d;
@@ -3776,7 +4018,7 @@ export function createCampaign(opts = {}) {
     // 2. A village of any kingdom whose militia the band can take on.
     const canRaid = enemyTotal(ep) >= R.minRaidMen;
     let v = ep.raidId ? byId.get(ep.raidId) : null;
-    if (v && (!canRaid || v.kind !== 'village' || isRaided(v) ||
+    if (v && (!canRaid || v.kind !== 'village' || isRaided(v) || !sameLand(ep.x, ep.z, v.x, v.z) ||
       warbandStrength(ep) < troopStrength(garrisonTroops(v)) * R.raidMinShare)) v = null;
     if (!v && canRaid) {
       ep.raidId = null;
@@ -3787,6 +4029,7 @@ export function createCampaign(opts = {}) {
       let otherD = Infinity;
       for (const q of places) {
         if (q.kind !== 'village' || isRaided(q) || q.id === ep.lastRaidId) continue;
+        if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
         if (warbandStrength(ep) < troopStrength(garrisonTroops(q)) * R.raidMinShare) continue;
         const d = Math.hypot(q.x - ep.x, q.z - ep.z);
         if (d > R.raidSeekRange) continue;
@@ -3912,7 +4155,7 @@ export function createCampaign(opts = {}) {
       // 1. You are near. A warband that likes its chances rides at you; an outmatched one
       //    backs away and keeps its distance. Strength decides: 15 men shy away from 30.
       const dPlayer = Math.hypot(party.x - ep.x, party.z - ep.z);
-      if (healthyTroops() >= 1 && dPlayer <= HUNT_RANGE) {
+      if (healthyTroops() >= 1 && !party.onWater && sameLand(ep.x, ep.z, party.x, party.z) && dPlayer <= HUNT_RANGE) {
         if (wantsFight(ep, playerStrength())) {
           ep.state = 'hunt';
           ep.rivalId = null;
@@ -3958,21 +4201,24 @@ export function createCampaign(opts = {}) {
         continue;
       }
       let target = ep.targetId ? byId.get(ep.targetId) : null;
-      if (!target || target.owner !== PLAYER_FACTION) {
+      if (target && (target.owner !== PLAYER_FACTION || !sameLand(ep.x, ep.z, target.x, target.z))) target = null;
+      if (!target) {
         target = null;
         ep.targetId = null;
+        // Only places on the same landmass can be reached: no warband sails the sea.
+        const reach = greyVillages().filter((p) => sameLand(ep.x, ep.z, p.x, p.z));
         if (ep.role === 'lord') {
           const seat = lordTarget(ep);
           // A lord who cannot outnumber a castle's garrison raids villages instead.
           if (seat && (seat.kind !== 'town' || enemyTotal(ep) > garrisonTotal(seat))) target = seat;
           if (!target) {
-            const vs = greyVillages().filter((p) => !isRaided(p) && p.id !== ep.lastRaidId);
-            const pool = vs.length ? vs : greyVillages();
+            const vs = reach.filter((p) => !isRaided(p) && p.id !== ep.lastRaidId);
+            const pool = vs.length ? vs : reach;
             if (pool.length) target = pool[Math.floor(Math.random() * pool.length)];
           }
         } else {
-          const vs = greyVillages().filter((p) => !isRaided(p) && p.id !== ep.lastRaidId);
-          const pool = vs.length ? vs : greyVillages();
+          const vs = reach.filter((p) => !isRaided(p) && p.id !== ep.lastRaidId);
+          const pool = vs.length ? vs : reach;
           if (pool.length) target = pool[Math.floor(Math.random() * pool.length)];
         }
         if (!target) {
@@ -4049,6 +4295,7 @@ export function createCampaign(opts = {}) {
       for (let j = i + 1; j < all.length; j += 1) {
         const b = all[j];
         if (!b.alive || b.state === 'siege' || !factionsAtWar(a.faction, b.faction)) continue;
+        if (!sameLand(a.x, a.z, b.x, b.z)) continue;
         if (Math.hypot(a.x - b.x, a.z - b.z) > RIVAL_CLASH) continue;
         skirmish(a, b);
       }
@@ -4601,7 +4848,7 @@ export function createCampaign(opts = {}) {
     let allyLooks;
     let enemyLooks;
     if (fight.type === 'tournament') {
-      const guestFactions = ['atland', 'azarath', 'sahra', 'grey'];
+      const guestFactions = [...DIP_FACTIONS, 'grey'];
       const guestRanks = [3, 3, 2, 2, 1, 1];
       const tr = Math.max(1, Math.floor(fight.round || 1));
       allyLooks = {};
@@ -5170,6 +5417,20 @@ export function createCampaign(opts = {}) {
       html += `<div class="town-row"><button class="act-btn war" type="button" data-act="raid"${raided ? ' disabled' : ''}>${label}${raided ? '' : ' <em>Battle</em>'}</button></div>`;
       html += `<div class="town-note">${raided ? `The village has nothing left for now. It recovers in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}.` : `Drive off their herds and take their goods. Fight the ${f.short} militia of ${garrisonTotal(p)}.`}</div>`;
     }
+    // Shipyard: a port town builds you a boat, whether you own the town or visit in peace.
+    if (p.port && canTradeAt(p)) {
+      const B = BOAT_RULES;
+      if (boat.owned) {
+        html += '<div class="town-note">Shipyard: you own a boat. Sail across the eastern sea to the forest kingdom of Sylvanor: click a town on the forest isle or any point on the water to set sail.</div>';
+      } else if (boat.order) {
+        const bp = byId.get(boat.order.portId);
+        html += `<div class="town-note">Shipyard: your boat is being built at ${bp ? bp.name : 'a port'}. It will be ready on day ${boat.order.readyDay}.</div>`;
+      } else {
+        html += '<div class="town-row"><span class="town-row-label">Shipyard</span>' +
+          `<button class="act-btn" type="button" data-act="build-boat"${army.gold < B.cost ? ' disabled' : ''}>Build a boat <em>${B.cost} gold · ${B.days} ${B.days === 1 ? 'day' : 'days'}</em></button></div>`;
+        html += `<div class="town-note">${B.desc}</div>`;
+      }
+    }
     $townActions.innerHTML = html;
     $townStatus.textContent = townMsg;
   }
@@ -5351,6 +5612,28 @@ export function createCampaign(opts = {}) {
     townSay(`Bought 1 ${it.name} in ${p.name} for ${price} gold. Sell it where the price is higher.`);
     sfxc('coin');
     save();
+    return true;
+  }
+
+  // Order a boat from the shipwright in a port town.
+  function doBuildBoat() {
+    const p = openPanelFor;
+    if (!p || !p.port || !canTradeAt(p)) return false;
+    const R = BOAT_RULES;
+    if (boat.owned) { townSay('You already own a boat and can cross the eastern sea.'); return false; }
+    if (boat.order) {
+      const bp = byId.get(boat.order.portId);
+      townSay(`Your boat is being built at ${bp ? bp.name : 'the shipyard'}. It will be ready on day ${boat.order.readyDay}.`);
+      return false;
+    }
+    if (army.gold < R.cost) { townSay(`A boat costs ${R.cost} gold. You have ${army.gold}.`); return false; }
+    army.gold -= R.cost;
+    boat.order = { portId: p.id, readyDay: day + R.days };
+    townSay(`The shipwright at ${p.name} takes ${R.cost} gold for a boat. It will be ready on day ${boat.order.readyDay}. Then you can sail across the eastern sea to Sylvanor.`);
+    sfxc('coin');
+    save();
+    renderTownPanel();
+    updateHud();
     return true;
   }
 
@@ -6243,7 +6526,8 @@ export function createCampaign(opts = {}) {
     rouseFaction(faction);
     const lord = enemyParties.find((e) => e.faction === faction && e.role === 'lord' && e.alive)
       || enemyParties.find((e) => e.faction === faction && e.alive);
-    if (lord) {
+    const canReach = !!(lord && sameLand(lord.x, lord.z, v.x, v.z));
+    if (lord && canReach) {
       lord.targetId = v.id;
       lord.state = 'march';
       lord.readyDay = day + 1;
@@ -6252,7 +6536,7 @@ export function createCampaign(opts = {}) {
     const wifeNote = !wasMarried ? '' : (wifeStays
       ? ` ${COURTS[faction].lady} stays at your side, loyal to her husband.`
       : ` Your marriage to ${COURTS[faction].lady} is broken.`);
-    const msg = `${F.leader} of ${F.short} breaks the peace! His riders are marching to raid ${v.name}.${wifeNote}`;
+    const msg = `${F.leader} of ${F.short} breaks the peace and declares war on the Grey!${canReach ? ` His riders are marching to raid ${v.name}.` : ' Their war parties gather on their own shore.'}${wifeNote}`;
     sfxc('warn');
     showToast(msg);
     pendingReport = msg;
@@ -6275,7 +6559,7 @@ export function createCampaign(opts = {}) {
       if (court[f] && court[f].status === 'married') chance *= 0.35;
       if (Math.random() >= chance) continue;
       if (kingBreaksPeace(f)) {
-        msgs.push(`${FACTIONS[f].leader} of ${FACTIONS[f].short} broke the peace and rode to raid your villages.`);
+        msgs.push(`${FACTIONS[f].leader} of ${FACTIONS[f].short} broke the peace and declared war on the Grey.`);
       }
     }
     return msgs;
@@ -8432,7 +8716,7 @@ export function createCampaign(opts = {}) {
         if (isCap) {
           if (takenNames.length) report += ` All of ${oldShort}'s other towns and villages are yours too: ${takenNames.join(', ')}.`;
           report += ` The ${oldShort} kingdom is broken: its war parties disband.`;
-          if (allCapitalsOwned()) report += ' All four capitals are yours. The war is won!';
+          if (allCapitalsOwned()) report += ` All ${places.filter((p) => p.capital).length} capitals are yours. The war is won!`;
         }
         rows.push(menRow(c));
         rows.push(foeRow(prisoners));
@@ -9085,6 +9369,14 @@ export function createCampaign(opts = {}) {
       }
       syncEnemyVisual(ep);
     }
+    // 3f. A boat ordered from a shipwright is finished.
+    if (boat.order && day >= boat.order.readyDay) {
+      const bp = byId.get(boat.order.portId);
+      boat.order = null;
+      boat.owned = true;
+      boatWarned = false;
+      parts.push(`Your new boat is ready${bp ? ` at ${bp.name}` : ''}! You can now sail across the eastern sea to the forest kingdom of Sylvanor.`);
+    }
     for (const ap of allyParties) {
       const fiefs = fiefsOf(ap.id);
       if (!fiefs.length) continue;
@@ -9226,6 +9518,15 @@ export function createCampaign(opts = {}) {
     const m = partyModel;
     const sf = clamp(speed / PARTY.speed, 0, 1);
     partyPhase += dt * (3 + speed * 1.15);
+    const onWater = !!party.onWater;
+    partyModel.root.visible = !onWater;
+    partyRing.visible = !onWater;
+    boatModel.visible = onWater;
+    if (onWater) {
+      boatModel.position.set(party.x, 0.1 + Math.sin(partyPhase * 0.6) * 0.08, party.z);
+      boatModel.rotation.y = party.yaw;
+      boatModel.rotation.z = Math.sin(partyPhase * 0.5) * 0.03;
+    }
     const amp = 0.06 + 0.6 * sf;
     const offs = [0, Math.PI, Math.PI, 0];
     for (let i = 0; i < 4; i += 1) m.legs[i].rotation.x = Math.sin(partyPhase + offs[i]) * amp;
@@ -9278,9 +9579,29 @@ export function createCampaign(opts = {}) {
       const step = travelSpeed() * dt;
       const stopDist = target.town ? target.town.radius + 1.35 : (target.party ? ENCOUNTER_RANGE - 0.2 : 0);
       const remaining = dist - stopDist;
-      if (remaining <= step) {
-        const ux = dist > 0.001 ? dx / dist : 0;
-        const uz = dist > 0.001 ? dz / dist : 1;
+      const ux0 = dist > 0.001 ? dx / dist : 0;
+      const uz0 = dist > 0.001 ? dz / dist : 1;
+      const moveLen = Math.min(step, Math.max(0, remaining));
+      const tryX = party.x + ux0 * moveLen;
+      const tryZ = party.z + uz0 * moveLen;
+      // Without a boat the open sea stops the party at the shore.
+      if (!boat.owned && inSeaWater(tryX, tryZ)) {
+        party.moving = false;
+        party.speed = 0;
+        dest = null;
+        destRing.visible = false;
+        atTown = null;
+        if (!boatWarned) {
+          boatWarned = true;
+          const msg = 'Deep water blocks the way. Build a boat at a shipyard in Port Blackwater, Aquari or Oakhaven to cross the sea to Sylvanor.';
+          showToast(msg);
+          pendingReport = msg;
+          lastReport = pendingReport;
+        }
+        updateLabelStates();
+      } else if (remaining <= step) {
+        const ux = ux0;
+        const uz = uz0;
         if (target.town) {
           party.x = target.x - ux * stopDist;
           party.z = target.z - uz * stopDist;
@@ -9304,16 +9625,16 @@ export function createCampaign(opts = {}) {
           updateLabelStates();
         }
       } else {
-        const ux = dx / dist;
-        const uz = dz / dist;
-        party.x += ux * step;
-        party.z += uz * step;
-        const wantYaw = Math.atan2(ux, uz);
+        party.x += ux0 * step;
+        party.z += uz0 * step;
+        const wantYaw = Math.atan2(ux0, uz0);
         party.yaw += clamp(wrapAngle(wantYaw - party.yaw), -5.5 * dt, 5.5 * dt);
         party.speed = travelSpeed();
       }
+      party.onWater = boat.owned && inSeaWater(party.x, party.z);
     } else {
       party.speed = 0;
+      party.onWater = boat.owned && inSeaWater(party.x, party.z);
     }
     // Soft hoof steps while the party rides across the map.
     if (party.moving && party.speed > 0 && !document.hidden) {
@@ -9329,7 +9650,7 @@ export function createCampaign(opts = {}) {
     advanceTime(dt);
 
     // Clash on the map: a warband that hunts you, or one you chase down, starts a field battle.
-    if (encounterCooldown <= 0 && !mapBlocked()) {
+    if (encounterCooldown <= 0 && !mapBlocked() && !party.onWater) {
       for (const ep of enemyParties) {
         if (!ep.alive || ep.state === 'siege' || !atWarWithGrey(ep.faction)) continue;
         if (Math.hypot(ep.x - party.x, ep.z - party.z) > ENCOUNTER_RANGE) continue;
@@ -9621,6 +9942,7 @@ export function createCampaign(opts = {}) {
     else if (act === 'sell') doSellGood(btn.dataset.item);
     else if (act === 'buy-good') doBuyGood(btn.dataset.item);
     else if (act === 'build-project') doBuildProject(btn.dataset.project);
+    else if (act === 'build-boat') doBuildBoat();
     else if (act === 'sell-prisoners') doSellPrisoners();
     else if (act === 'ransom-lord') doRansomLord(btn.dataset.lord);
     else if (act === 'imprison') doImprison(btn.dataset.lord);
@@ -10056,6 +10378,17 @@ export function createCampaign(opts = {}) {
     sellGood: doSellGood,
     buyGood: doBuyGood,
     buildProject: doBuildProject,
+    buildBoat: doBuildBoat,
+    // Test helper: give the player a boat at once.
+    grantBoat: () => {
+      boat.owned = true;
+      boat.order = null;
+      boatWarned = false;
+      refreshPanels();
+      save();
+      return boat.owned;
+    },
+    boatState: () => ({ owned: boat.owned, order: boat.order ? { ...boat.order } : null, onWater: !!party.onWater }),
     enterRivalTournament: doEnterRivalTournament,
     openCaravan: (idOrObj) => openCaravan(idOrObj),
     caravanAction,

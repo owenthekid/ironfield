@@ -3996,6 +3996,12 @@ window.__ironfield = {
   campaignBuildProject(project) {
     return campaign ? campaign.buildProject(project) : false;
   },
+  campaignGrantBoat() {
+    return campaign ? campaign.grantBoat() : false;
+  },
+  get campaignBoat() {
+    return campaign ? campaign.boatState() : null;
+  },
   campaignEnterRivalTournament() {
     return campaign ? campaign.enterRivalTournament() : false;
   },

@@ -33,6 +33,20 @@ export const CHAR_MODELS = {
   jamil: { mint: 'arabian-warrior-character', title: 'Arabian Warrior Character' },
   hakim: { mint: 'mongol-warrior', title: 'Mongol Warrior' },
   zahir: { mint: 'ancient-persian-warrior', title: 'Ancient Persian Warrior' },
+  // Sylvanor and Normark reuse models from the shared set (the `file` key names the .glb
+  // that already ships in public/models/characters).
+  edric: { file: 'trigosi', mint: 'low-poly-medieval-king', title: 'Low-Poly Medieval King' },
+  maerwyn: { file: 'vespera', mint: 'low-poly-queen', title: 'Low Poly Queen' },
+  roderick: { file: 'brannoc', mint: 'medieval-archer-character', title: 'Medieval Archer Character' },
+  elowen: { file: 'thaleia', mint: 'valkyrie-warrior', title: 'Valkyrie Warrior' },
+  bracken: { file: 'jamil', mint: 'arabian-warrior-character', title: 'Arabian Warrior Character' },
+  aldous: { file: 'nereus', mint: 'low-poly-knight', title: 'Low Poly Knight' },
+  harald: { file: 'aldric', mint: 'fantasy-paladin-character', title: 'Fantasy Paladin Character' },
+  sigrun: { file: 'thalassa', mint: 'fantasy-queen-character', title: 'Fantasy Queen Character' },
+  soren: { file: 'rashid', mint: 'ottoman-janissary-soldier', title: 'Ottoman Janissary Soldier' },
+  ingrid: { file: 'vespera', mint: 'low-poly-queen', title: 'Low Poly Queen' },
+  vidar: { file: 'hakim', mint: 'mongol-warrior', title: 'Mongol Warrior' },
+  haldor: { file: 'kael', mint: 'fantasy-warrior-character', title: 'Fantasy Warrior Character' },
 };
 
 const loader = new GLTFLoader();
@@ -40,7 +54,8 @@ const templates = new Map(); // charId -> Promise<THREE.Group> (shared geometry)
 const failed = new Set();
 
 export function charModelUrl(charId) {
-  return `${BASE}${charId}.glb`;
+  const m = CHAR_MODELS[charId];
+  return `${BASE}${m && m.file ? m.file : charId}.glb`;
 }
 
 export function charModelSource(charId) {

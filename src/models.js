@@ -57,7 +57,7 @@ export const HORSE_PALETTES = [
 ];
 
 // ------------------------------------------------------------ Kingdom looks
-export const FACTION_IDS = ['grey', 'atland', 'azarath', 'sahra'];
+export const FACTION_IDS = ['grey', 'atland', 'azarath', 'sahra', 'sylvanor', 'normark'];
 
 const STYLE_DEFS = {
   // Kingdom of the Grey: grey steel, dark red cloth and plumes, kite shields, dark horses.
@@ -91,6 +91,22 @@ const STYLE_DEFS = {
     cloth: 0xe8d7b0, clothDark: 0x4e2f73, cloth2: 0x8a5bb0, pants: 0x6b543b, leather: 0x7a5a35,
     shield: 0x5c3a86, shieldTrim: 0xe6c15c, emblem: 0xf2c14e, crest: 0x7a4ba8, crest2: 0xf2c14e,
     legArmor: 0xb6a079, horn: 0xe8d7b0, mane: 0x3a2a1c, cloak: 0x4e2f73, barding: 0x4e2f73,
+  },
+  // Kingdom of Sylvanor: forest greens, brown leather and gold leaf trim.
+  sylvanor: {
+    skins: [0xc4936b, 0xb07a54, 0xd3a887, 0x8f6243],
+    metal: 0x8c9a86, metalDark: 0x46523f, trim: 0xb9c29a, gold: 0xd4b04a,
+    cloth: 0x3f7d4a, clothDark: 0x1e3a26, cloth2: 0x86a85a, pants: 0x33402e, leather: 0x5a4028,
+    shield: 0x3f6b45, shieldTrim: 0xd4b04a, emblem: 0xe0c76a, crest: 0x4f8f57, crest2: 0xe0c76a,
+    legArmor: 0x7f8a72, horn: 0xd9d2c4, mane: 0x4a3524, cloak: 0x2f5c3a, barding: 0x3f7d4a,
+  },
+  // Kingdom of Normark: snow whites, cold steel and deep ice blue.
+  normark: {
+    skins: [0xd0a07c, 0xbb8a65, 0xe0b592, 0xa57650],
+    metal: 0xb9c6cf, metalDark: 0x54626c, trim: 0xe6edf2, gold: 0xc9b282,
+    cloth: 0xdfe8ee, clothDark: 0x1f3a4d, cloth2: 0x5b8eab, pants: 0x2d3b45, leather: 0x5c4a3a,
+    shield: 0x3d6f8c, shieldTrim: 0xeef3f6, emblem: 0xf2f7fa, crest: 0x9fc3d6, crest2: 0xf2f7fa,
+    legArmor: 0x8d9aa4, horn: 0xe6e2d8, mane: 0x4a4038, cloak: 0x2c546c, barding: 0x3d6f8c,
   },
   // Outlaws: rough leather, patched brown cloth and dull steel. No kingdom colors.
   outlaw: {
@@ -142,6 +158,16 @@ const HORSE_DEFS = {
     { coat: 0x8d5c34, legs: 0x46301f },
     { coat: 0xa07d55, legs: 0x5b4530 },
     { coat: 0x7d5e3f, legs: 0x443224 },
+  ],
+  sylvanor: [
+    { coat: 0x6b4a2c, legs: 0x33231a },
+    { coat: 0x7d5e3f, legs: 0x3a2a1c },
+    { coat: 0x5a4028, legs: 0x2a1c14 },
+  ],
+  normark: [
+    { coat: 0xa9b2b8, legs: 0x5b646a },
+    { coat: 0x8d9aa4, legs: 0x4a545a },
+    { coat: 0xc2cbd0, legs: 0x6b747a },
   ],
   outlaw: [
     { coat: 0x5a4636, legs: 0x2a1f18 },
@@ -230,6 +256,8 @@ function sleeveMat(faction, rank, st) {
   if (faction === 'grey') return rank >= 1 ? st.metalDark : st.clothDark;
   if (faction === 'atland') return rank >= 2 ? st.cloth : st.skin;
   if (faction === 'azarath') return rank >= 2 ? st.leather : st.skin;
+  if (faction === 'sylvanor') return rank >= 2 ? st.leather : st.cloth;
+  if (faction === 'normark') return rank >= 2 ? st.metalDark : st.cloth;
   if (faction === 'outlaw') return rank >= 1 ? st.leather : st.cloth;
   return st.cloth;
 }
@@ -267,6 +295,24 @@ function torsoSpecs(faction, rank, st, opts = {}) {
       S(G.box, st.metal, 0.14, 0.14, 0.05, 0, 0.1, 0.205),
       S(G.box, st.cloth, 0.2, 0.5, 0.035, 0, 0.36, 0.18),
       S(G.box, st.metalDark, 0.62, 0.1, 0.38, 0, 0.6, 0)
+    );
+  } else if (faction === 'sylvanor') {
+    // Sylvanor: a green forest tunic with a leather jerkin and gold belt.
+    spec.push(
+      S(G.box, st.cloth, 0.56, 0.6, 0.34, 0, 0.38, 0),
+      S(G.box, st.leather, 0.6, 0.3, 0.38, 0, 0.0, 0),
+      S(G.box, st.gold, 0.61, 0.09, 0.39, 0, 0.1, 0),
+      S(G.box, st.gold, 0.1, 0.1, 0.05, 0, 0.1, 0.2),
+      S(G.box, st.cloth2, 0.18, 0.5, 0.035, -0.14, 0.38, 0.18, 0, 0, 0.35)
+    );
+  } else if (faction === 'normark') {
+    // Normark: a pale wool tunic with a fur collar and iron rings.
+    spec.push(
+      S(G.box, st.cloth, 0.56, 0.6, 0.34, 0, 0.38, 0),
+      S(G.box, st.metalDark, 0.6, 0.3, 0.38, 0, 0.0, 0),
+      S(G.box, st.leather, 0.62, 0.12, 0.4, 0, 0.55, 0),
+      S(G.box, st.gold, 0.1, 0.1, 0.05, 0, 0.1, 0.2),
+      S(G.box, st.cloth2, 0.2, 0.5, 0.035, 0, 0.36, 0.18)
     );
   } else if (faction === 'outlaw') {
     // Outlaws: a leather jerkin over patched cloth, with a rough belt and shoulder strap.
@@ -344,6 +390,19 @@ function torsoSpecs(faction, rank, st, opts = {}) {
     );
   } else if (faction === 'azarath') {
     spec.push(S(G.box, top ? st.gold : st.emblem, es * 0.75, es * 1.15, 0.05, 0, 0.43, 0.205, 0, 0, Math.PI / 4));
+  } else if (faction === 'sylvanor') {
+    // A gold leaf over the heart.
+    spec.push(
+      S(G.box, top ? st.gold : st.emblem, es * 0.9, es * 0.9, 0.05, 0, 0.45, 0.205, 0, 0, Math.PI / 4),
+      S(G.box, top ? st.gold : st.cloth2, es * 0.5, es * 0.5, 0.055, 0, 0.45, 0.21, 0, 0, Math.PI / 4)
+    );
+  } else if (faction === 'normark') {
+    // A white snow star over the heart.
+    spec.push(
+      S(G.ico, top ? st.gold : st.emblem, es * 0.62, es * 0.62, 0.05, 0, 0.43, 0.205),
+      S(G.box, top ? st.gold : st.emblem, 0.05, es * 1.3, 0.055, 0, 0.43, 0.205),
+      S(G.box, top ? st.gold : st.emblem, es * 1.3, 0.05, 0.055, 0, 0.43, 0.205)
+    );
   } else if (faction === 'outlaw') {
     // No kingdom crest: a plain leather patch over the heart.
     spec.push(S(G.box, st.clothDark, es * 1.2, es * 1.2, 0.05, 0, 0.43, 0.205, 0, 0, Math.PI / 4));
@@ -454,6 +513,53 @@ function headSpecs(faction, rank, st, outfit, opts = {}) {
         );
       }
     }
+  } else if (faction === 'sylvanor') {
+    // Sylvanor: green hoods at the lower ranks, gold leaf circlets at the higher ones.
+    if (rank <= 1) {
+      specs.push(
+        S(G.box, st.cloth, 0.44 + rank * 0.015, 0.22 + rank * 0.02, 0.46 + rank * 0.015, 0, 0.99 + rank * 0.01, 0),
+        S(G.box, st.clothDark, 0.445, 0.07, 0.465, 0, 1.01, 0),
+        S(G.box, st.leather, 0.3, 0.15, 0.14, 0, 0.85, -0.24, 0.35)
+      );
+      if (rank >= 1) specs.push(S(G.box, st.gold, 0.46, 0.06, 0.48, 0, 1.1, 0));
+    } else {
+      specs.push(
+        S(G.box, MAT.steel, 0.42, 0.2 + rank * 0.02, 0.44, 0, 0.99 + rank * 0.01, 0),
+        S(G.box, st.gold, 0.46, 0.07, 0.48, 0, 1.09, 0),
+        S(G.box, crest, 0.07, 0.12 + rank * 0.03, 0.42 + rank * 0.05, 0, 1.14 + rank * 0.04, -0.04),
+        S(G.box, st.gold, 0.07, 0.1, 0.3, 0, 1.12, 0.1, -0.3)
+      );
+    }
+  } else if (faction === 'normark') {
+    // Normark: white fur caps at the lower ranks, steel helms with pale plumes above.
+    if (rank <= 1) {
+      specs.push(
+        S(G.box, st.cloth, 0.46, 0.22, 0.47, 0, 0.99, 0),
+        S(G.box, st.leather, 0.47, 0.08, 0.48, 0, 1.1, 0),
+        S(G.box, st.cloth2, 0.26, 0.14, 0.12, 0, 0.88, -0.24, 0.3)
+      );
+      if (rank >= 1) {
+        specs.push(
+          S(G.box, MAT.steel, 0.07, 0.2, 0.34, -0.21, 0.85, 0),
+          S(G.box, MAT.steel, 0.07, 0.2, 0.34, 0.21, 0.85, 0)
+        );
+      }
+    } else {
+      specs.push(
+        S(G.box, MAT.steel, 0.42, 0.2 + rank * 0.02, 0.44, 0, 0.99 + rank * 0.01, 0),
+        S(G.box, st.cloth, 0.445, 0.07, 0.46, 0, 1.03 + rank * 0.01, 0),
+        S(G.box, MAT.steel, 0.07, 0.2, 0.36, -0.21, 0.85, 0),
+        S(G.box, MAT.steel, 0.07, 0.2, 0.36, 0.21, 0.85, 0),
+        S(G.box, crest, 0.07, 0.12 + rank * 0.035, 0.44 + rank * 0.06, 0, 1.14 + rank * 0.04, -0.04)
+      );
+      if (rank >= 2) specs.push(S(G.box, st.gold, 0.47, 0.08, 0.49, 0, 1.13, 0));
+      if (rank >= 3) {
+        specs.push(
+          S(G.box, crest2, 0.08, 0.26, 0.42, 0, 1.36, -0.09, 0.3),
+          S(G.box, crest, 0.075, 0.16, 0.3, 0, 1.3, -0.28, 0.5)
+        );
+      }
+    }
   } else if (faction === 'outlaw') {
     // Outlaws: rough hoods and caps in patched cloth, with a frayed tail at the back.
     specs.push(
@@ -535,6 +641,25 @@ function shieldSpecs(faction, rank, st) {
       S(G.box, st.emblem, 0.19 + rank * 0.02, 0.25 + rank * 0.02, 0.05, 0.15, -0.3, z + 0.07, 0, 0, 0.78),
       S(G.ico, rank >= 2 ? st.gold : st.shieldTrim, 0.1, 0.1, 0.07, 0.15, -0.3, z + 0.09, 0, 0, 0)
     );
+  } else if (faction === 'sylvanor') {
+    // A round wooden shield painted green with a gold boss.
+    const r = 0.4 + rank * 0.015;
+    specs.push(
+      S(G.cyl, st.gold, r, 0.05, r, 0.15, -0.3, z + 0.01, Math.PI / 2, 0.2, 0),
+      S(G.cyl, st.shield, r * 0.84, 0.06, r * 0.84, 0.15, -0.3, z + 0.03, Math.PI / 2, 0.2, 0),
+      S(G.ico, rank >= 2 ? st.gold : st.emblem, 0.13, 0.13, 0.07, 0.15, -0.3, z + 0.075, 0, 0, 0),
+      S(G.box, st.shieldTrim, 0.08, r * 1.5, 0.05, 0.15, -0.3, z + 0.06, 0, 0, 0.75)
+    );
+  } else if (faction === 'normark') {
+    // A round ice-blue shield with a white rim and a snow boss.
+    const r = 0.4 + rank * 0.015;
+    specs.push(
+      S(G.cyl, st.shieldTrim, r, 0.05, r, 0.15, -0.3, z + 0.01, Math.PI / 2, 0.2, 0),
+      S(G.cyl, st.shield, r * 0.84, 0.06, r * 0.84, 0.15, -0.3, z + 0.03, Math.PI / 2, 0.2, 0),
+      S(G.ico, rank >= 2 ? st.gold : st.emblem, 0.13, 0.13, 0.07, 0.15, -0.3, z + 0.075, 0, 0, 0),
+      S(G.box, st.emblem, 0.05, r * 1.3, 0.05, 0.15, -0.3, z + 0.06, 0, 0, 0),
+      S(G.box, st.emblem, r * 1.3, 0.05, 0.05, 0.15, -0.3, z + 0.06, 0, 0, 0)
+    );
   } else if (faction === 'outlaw') {
     // A rough round shield of hide and wood with an iron cross brace.
     const r = 0.38 + rank * 0.015;
@@ -561,18 +686,21 @@ function defaultFootWeapon(faction, rank) {
   if (faction === 'grey') return 'sword';
   if (faction === 'atland') return 'spear';
   if (faction === 'azarath') return rank >= 2 ? 'hammer' : 'axe';
+  if (faction === 'sylvanor') return rank >= 2 ? 'spear' : 'sword';
+  if (faction === 'normark') return 'axe';
   if (faction === 'outlaw') return rank >= 2 ? 'axe' : 'sword';
   return rank >= 3 ? 'sword' : 'sword';
 }
 function defaultRiderWeapon(faction, rank) {
   if (faction === 'azarath') return rank >= 3 ? 'hammer' : 'axe';
+  if (faction === 'normark') return 'axe';
   if (faction === 'outlaw') return rank >= 1 ? 'sword' : 'axe';
   return rank >= 2 ? 'spear' : 'sword';
 }
 
 // Banner carried by a war party's captain, in the kingdom's banner colours (torso-local).
 function captainBannerSpecs(faction, st) {
-  const banner = faction === 'grey' ? st.cloth : faction === 'atland' ? st.cloth2 : faction === 'azarath' ? st.cloth : st.clothDark;
+  const banner = faction === 'grey' ? st.cloth : faction === 'atland' ? st.cloth2 : faction === 'azarath' ? st.cloth : faction === 'sylvanor' ? st.cloth2 : faction === 'normark' ? st.cloth : st.clothDark;
   const specs = [
     S(G.box, st.gold, 0.6, 0.32, 0.39, 0, 0.5, 0),
     S(G.box, st.gold, 0.24, 0.14, 0.44, -0.4, 0.64, 0),

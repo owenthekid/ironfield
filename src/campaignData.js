@@ -49,6 +49,30 @@ export const FACTIONS = {
     flag: 'Purple field with a gold sun',
     emblem: 'sun',
   },
+  // Forest kingdom on an island across the eastern sea. Reach it by boat.
+  sylvanor: {
+    name: 'Kingdom of Sylvanor',
+    short: 'Sylvanor', // HUD nickname
+    leader: 'King Edric Thorne',
+    color: '#3f8f55', // forest green
+    deep: '#173d26', // dark pine
+    trait: 'Forest archers',
+    good: 'timber',
+    flag: 'Green field with a gold oak tree',
+    emblem: 'tree',
+  },
+  // Snowy kingdom south of the Grey and Atland.
+  normark: {
+    name: 'Kingdom of Normark',
+    short: 'Normark', // HUD nickname
+    leader: 'King Harald Norr',
+    color: '#3d7f9e', // cold steel blue
+    deep: '#0f2f42', // deep ice
+    trait: 'Hardy warriors',
+    good: 'furs',
+    flag: 'Ice-blue field with a white snowflake',
+    emblem: 'snowflake',
+  },
   // Outlaws: bands of deserters and bandits who serve no king and fly no banner.
   // They are not a kingdom in the Diplomacy panel and never make war or peace.
   outlaw: {
@@ -155,10 +179,20 @@ export const ITEMS = {
   sand_lance: { name: 'Sand Lance', type: 'weapon', skill: 'polearm', look: 'spear', value: 220, bonus: 0.35, swing: 0.9, reach: 1.0, knock: 0.9, desc: 'Spear. +35% damage and 1.0 m more reach. A long rider’s lance from Sahra. Polearm.' },
   dune_mail: { name: 'Dune Mail', type: 'armor', value: 200, bonus: 30, speed: 0.98, desc: '+30 health. Light mail under desert cloth.' },
   sun_plate: { name: 'Sun Plate', type: 'armor', value: 320, bonus: 48, speed: 0.92, desc: '+48 health. Gilded plate from Qasr Sahra. Your horse is 8% slower.' },
+  // Kingdom of Sylvanor: yew bows and greenwood gear.
+  yew_longbow: { name: 'Yew Longbow', type: 'weapon', skill: 'archery', look: 'bow', bow: true, value: 240, bonus: 0.35, swing: 0.95, range: 46, knock: 1.0, desc: 'Bow. +35% arrow damage and 46 m range. Cut from a yew grown on the forest isle. Draws slower than a short bow.' },
+  oakheart_axe: { name: 'Oakheart Axe', type: 'weapon', skill: 'onehand', look: 'axe', value: 210, bonus: 0.42, swing: 0.88, reach: 0.1, knock: 1.45, desc: 'Axe. +42% damage and strong knockback, but swings 12% slower. One-handed.' },
+  greenwood_mail: { name: 'Greenwood Mail', type: 'armor', value: 210, bonus: 30, speed: 0.99, desc: '+30 health. Leaf-shaped scales over green cloth.' },
+  // Kingdom of Normark: frost axes and thick furs.
+  frost_axe: { name: 'Frost Axe', type: 'weapon', skill: 'onehand', look: 'axe', value: 230, bonus: 0.48, swing: 0.82, reach: 0.12, knock: 1.6, desc: 'Axe. +48% damage and heavy knockback, but swings 18% slower. One-handed.' },
+  ice_spear: { name: 'Ice Spear', type: 'weapon', skill: 'polearm', look: 'spear', value: 215, bonus: 0.34, swing: 0.9, reach: 1.0, knock: 0.9, desc: 'Spear. +34% damage and 1.0 m more reach. A long spear from the snow country. Polearm.' },
+  bear_pelt: { name: 'Bear Pelt Armor', type: 'armor', value: 220, bonus: 34, speed: 1.0, desc: '+34 health. Thick furs that do not slow your horse.' },
   fish: { name: 'Salted Fish', type: 'good', value: 26, desc: 'Atland’s trade good. Sell it in one of your towns.' },
   ore: { name: 'Iron Ore', type: 'good', value: 34, desc: 'Azarath ore for the forges. Sell it in one of your towns.' },
   wool: { name: 'Wool Bales', type: 'good', value: 22, desc: 'Grey wool, soft and warm. Sell it in one of your towns.' },
   spice: { name: 'Desert Spice', type: 'good', value: 38, desc: 'Sahra’s trade good. Sell it in one of your towns.' },
+  timber: { name: 'Timber', type: 'good', value: 28, desc: 'Sylvanor timber from the forest isle. Sell it in one of your towns.' },
+  furs: { name: 'Furs', type: 'good', value: 36, desc: 'Normark furs, warm and thick. Sell them in one of your towns.' },
   relic: { name: 'Golden Icon', type: 'good', value: 140, desc: 'A prize from a captured capital. Sell it in one of your towns.' },
 };
 
@@ -199,6 +233,8 @@ export const FACTION_TRAITS = {
   atland: { meleeMul: 1.0, rangedMul: 1.25, rangeMul: 1.15, desc: 'Atland archers shoot 25% harder and 15% farther.' },
   azarath: { meleeMul: 1.2, rangedMul: 1.0, rangeMul: 1.0, desc: 'Azarath soldiers hit 20% harder in melee.' },
   sahra: { meleeMul: 1.05, riderMul: 1.4, rangedMul: 1.0, rangeMul: 1.0, desc: 'Sahra riders hit 40% harder from the saddle.' },
+  sylvanor: { meleeMul: 1.0, rangedMul: 1.25, rangeMul: 1.15, desc: 'Sylvanor archers shoot 25% harder and 15% farther.' },
+  normark: { meleeMul: 1.15, rangedMul: 1.0, rangeMul: 1.0, desc: 'Normark soldiers hit 15% harder in melee.' },
 };
 
 // Enemy warbands that ride the map. Every warband has a captain who leads it in battle:
@@ -218,6 +254,14 @@ export const ENEMY_PARTIES = [
   { id: 'rashid', name: 'Captain Rashid', faction: 'sahra', role: 'captain', captain: 'Captain Rashid', captainHp: 140, speed: 4.0, ox: 17.3, oz: 12.0, troops: { foot: 10, archer: 6, rider: 14 } },
   { id: 'jamil', name: 'Captain Jamil', faction: 'sahra', role: 'captain', captain: 'Captain Jamil', captainHp: 140, speed: 4.1, ox: 2.3, oz: 15.8, troops: { foot: 12, archer: 6, rider: 10 } },
   { id: 'sahra-raiders', name: 'Sahra Raiders', faction: 'sahra', role: 'raider', captain: 'Captain Hakim', charId: 'hakim', captainHp: 110, speed: 4.6, ox: 16.5, oz: -5.3, troops: { foot: 6, archer: 4, rider: 8 } },
+  { id: 'edric', name: 'King Edric Thorne', faction: 'sylvanor', role: 'lord', captain: 'King Edric Thorne', captainHp: 170, speed: 3.6, ox: 10.4, oz: 2.1, troops: { foot: 12, archer: 18, rider: 8 } },
+  { id: 'roderick', name: 'Captain Roderick', faction: 'sylvanor', role: 'captain', captain: 'Captain Roderick', captainHp: 140, speed: 3.9, ox: 17.3, oz: 12.0, troops: { foot: 8, archer: 14, rider: 4 } },
+  { id: 'elowen', name: 'Captain Elowen', faction: 'sylvanor', role: 'captain', captain: 'Captain Elowen', captainHp: 140, speed: 4.0, ox: 2.3, oz: 15.8, troops: { foot: 8, archer: 12, rider: 6 } },
+  { id: 'sylvanor-raiders', name: 'Sylvanor Raiders', faction: 'sylvanor', role: 'raider', captain: 'Captain Bracken', charId: 'bracken', captainHp: 110, speed: 4.4, ox: 16.5, oz: -5.3, troops: { foot: 6, archer: 10, rider: 2 } },
+  { id: 'harald', name: 'King Harald Norr', faction: 'normark', role: 'lord', captain: 'King Harald Norr', captainHp: 170, speed: 3.4, ox: 10.4, oz: 2.1, troops: { foot: 22, archer: 6, rider: 12 } },
+  { id: 'soren', name: 'Captain Soren', faction: 'normark', role: 'captain', captain: 'Captain Soren', captainHp: 140, speed: 3.8, ox: 17.3, oz: 12.0, troops: { foot: 16, archer: 4, rider: 6 } },
+  { id: 'ingrid', name: 'Captain Ingrid', faction: 'normark', role: 'captain', captain: 'Captain Ingrid', captainHp: 140, speed: 3.9, ox: 2.3, oz: 15.8, troops: { foot: 14, archer: 6, rider: 6 } },
+  { id: 'normark-raiders', name: 'Normark Raiders', faction: 'normark', role: 'raider', captain: 'Captain Vidar', charId: 'vidar', captainHp: 110, speed: 4.3, ox: 16.5, oz: -5.3, troops: { foot: 10, archer: 3, rider: 4 } },
 ];
 
 // Your own lords. King Owen Grayson's war parties ride out of Grey City to hunt the
@@ -228,7 +272,7 @@ export const PLAYER_LORDS = [
 ];
 
 // The captain who leads the castle garrison of each capital.
-export const CAPITAL_CAPTAIN = { grey: 'Captain Aldric', atland: 'Captain Nereus', azarath: 'Captain Kael', sahra: 'Captain Zahir' };
+export const CAPITAL_CAPTAIN = { grey: 'Captain Aldric', atland: 'Captain Nereus', azarath: 'Captain Kael', sahra: 'Captain Zahir', sylvanor: 'Captain Aldous', normark: 'Captain Haldor' };
 
 // Enemy forces for raids and sieges. Villages field a small militia; towns and capitals a garrison.
 export const VILLAGE_MILITIA = {
@@ -236,13 +280,16 @@ export const VILLAGE_MILITIA = {
   atland: { foot: 7, archer: 8, rider: 2 },
   azarath: { foot: 12, archer: 3, rider: 2 },
   sahra: { foot: 8, archer: 4, rider: 6 },
+  sylvanor: { foot: 6, archer: 9, rider: 2 },
+  normark: { foot: 11, archer: 3, rider: 4 },
 };
 export const CAPITAL_GARRISON = {
-  grey: { foot: 18, archer: 12, rider: 10 },
   atland: { foot: 24, archer: 28, rider: 10 },
   azarath: { foot: 34, archer: 10, rider: 16 },
   grey: { foot: 26, archer: 18, rider: 14 },
   sahra: { foot: 28, archer: 12, rider: 22 },
+  sylvanor: { foot: 20, archer: 26, rider: 12 },
+  normark: { foot: 30, archer: 10, rider: 18 },
 };
 // How many defenders of a castle can stand on the walls as archers (at most).
 export const WALL_ARCHER_MAX = 12;
@@ -269,7 +316,7 @@ export const CONTRACT_RULES = {
   daysMax: 8,
   bounty: { outlaw: [50, 75], raider: [70, 95], captain: [110, 145], lord: [190, 230] },
   raid: [60, 95],
-  deliverGoods: ['fish', 'ore', 'spice'], // goods taken from enemy villages
+  deliverGoods: ['fish', 'ore', 'wool', 'spice', 'timber', 'furs'], // goods taken from enemy villages
   deliverMin: 2,
   deliverMax: 3,
   deliverBonusMin: 30,
@@ -292,9 +339,11 @@ export const WOUNDED_HEAL_SHARE = 0.34; // share of your wounded who return to t
 // Gold to ransom a captured rival leader early. Every enemy warband has a leader:
 // a lord (king) or a captain.
 export const LORD_RANSOM = {
-  poseidus: 240, trigosi: 260, tariq: 260,
+  poseidus: 240, trigosi: 260, tariq: 260, edric: 250, harald: 250,
   nikos: 160, thaleia: 160, vasko: 160, drago: 160, rashid: 160, jamil: 160,
+  roderick: 160, elowen: 160, soren: 160, ingrid: 160,
   'atland-raiders': 110, 'azarath-raiders': 110, 'sahra-raiders': 110,
+  'sylvanor-raiders': 110, 'normark-raiders': 110,
 };
 
 // Outlaw warbands. They serve no king, so you can beat them for loot, experience and
@@ -322,11 +371,11 @@ export const OUTLAW_RULES = {
 export const HOST_BONUS_CAP = 220; // a returning lord's host grows to match your party, up to this many
 
 // Diplomacy with the rival kingdoms. Each kingdom is at war, at peace or allied with
-// the Grey. All four kingdoms start at peace with each other. The player can declare war;
+// the Grey. All rival kingdoms start at peace with each other. The player can declare war;
 // a rival king can also try to break the peace by raiding a Grey village, but only when
 // his favour is low. Favour runs from -100 to 100: gifts and won battles raise it, raids
 // lower it, and it rises each day of peace.
-export const DIP_FACTIONS = ['atland', 'azarath', 'sahra'];
+export const DIP_FACTIONS = ['atland', 'azarath', 'sahra', 'sylvanor', 'normark'];
 // Relations between the rival kingdoms themselves. Each pair is at war, at peace or
 // allied. A pair at war fights: their war parties hunt each other, skirmish on the map and
 // raid each other's villages. Favour between a pair runs from -100 to 100. The kingdoms
@@ -334,7 +383,11 @@ export const DIP_FACTIONS = ['atland', 'azarath', 'sahra'];
 // build up as the days pass, so wars tend to come later. Only one rival war is fought at a
 // time: a king already at war will not open a second war.
 export const RIVAL_DIPLOMACY_RULES = {
-  startRelations: { 'atland|azarath': -7, 'atland|sahra': 11, 'azarath|sahra': 6 },
+  startRelations: {
+    'atland|azarath': -7, 'atland|sahra': 11, 'azarath|sahra': 6,
+    'atland|normark': 7, 'atland|sylvanor': 8, 'azarath|normark': -5, 'azarath|sylvanor': -3,
+    'normark|sahra': 1, 'normark|sylvanor': 4, 'sahra|sylvanor': 2,
+  },
   minRelation: -100,
   maxRelation: 100,
   incidentChance: 0.06, // chance each day of peace on day 1 that a border incident lowers the pair's favour
@@ -423,6 +476,8 @@ export const COURTS = {
   atland: { lady: 'Lady Thalassa Krakus', kin: 'daughter of Poseidus Krakus', capital: 'atlandus', kingId: 'poseidus', ladyId: 'thalassa' },
   azarath: { lady: 'Lady Vespera Satini', kin: 'daughter of Trigosi Satini', capital: 'azarath', kingId: 'trigosi', ladyId: 'vespera' },
   sahra: { lady: 'Lady Amira Nadir', kin: 'daughter of Sultan Tariq Nadir', capital: 'qasr-sahra', kingId: 'tariq', ladyId: 'amira' },
+  sylvanor: { lady: 'Lady Maerwyn Thorne', kin: 'daughter of King Edric Thorne', capital: 'sylvanor', kingId: 'edric', ladyId: 'maerwyn' },
+  normark: { lady: 'Lady Sigrun Norr', kin: 'daughter of King Harald Norr', capital: 'norhold', kingId: 'harald', ladyId: 'sigrun' },
 };
 // What a lady says when you speak with her in person at her court or at a feast. Each gain
 // (greeting, compliment, story) can be won once a day; the gift is also once a day.
@@ -447,6 +502,20 @@ export const LADY_TALK = {
     story: 'You tell her of green hills and grey rain. ‘Rain,’ she whispers. ‘I have never seen more than a storm on the dunes. Tell me more.’',
     home: '‘Sahra is a sea of sand,’ she says. ‘It is harsh to strangers, but it keeps those who love it. I am glad it kept you a while.’',
     gift: '‘Spices from the south road,’ she says. ‘You chose well. I will think of you when I burn them.’',
+  },
+  sylvanor: {
+    greet: '‘You crossed the sea to find us,’ Maerwyn says. ‘The trees told me a rider was coming, but they did not say he would be a king.’',
+    compliment: 'You say the hall smells of rain and green things. She smiles. ‘Then you are already home, Owen Grayson.’',
+    story: 'You tell her of Grey City, its forges and its lords. ‘Stone and steel,’ she says. ‘We build with oak here. Both hold up a roof.’',
+    home: '‘Sylvanor is all leaves and songbirds,’ she says. ‘Our ships go out for fish and come back with stories. I will show you the wood if you stay.’',
+    gift: 'She turns your gift over in the lamplight. ‘From the far shore, for me? I will keep it by the window.’',
+  },
+  normark: {
+    greet: '‘So the Grey king has come to the snow,’ Sigrun says, and her breath fogs in the cold. ‘Sit by the fire, Owen. You are too thin for this wind.’',
+    compliment: 'You say the snow makes her hall shine like a pearl. She laughs. ‘A king with a poet’s tongue. The winter is long; keep talking.’',
+    story: 'You tell her of grey rain and green hills. ‘I have seen the green lands only in summer,’ she says. ‘Tell me of the rains.’',
+    home: '‘Normark is white for half the year,’ she says. ‘It is hard, but the fires are warm and the people are true. Stay for the feast.’',
+    gift: '‘Wool from the south, and so soft,’ she says. ‘I will wear it to the winter feast and think of you.’',
   },
 };
 export const COURTSHIP_RULES = {
@@ -495,6 +564,20 @@ export const LETTER_CHARACTERS = {
   jamil: { name: 'Captain Jamil', title: 'Captain of Sahra', faction: 'sahra', role: 'captain' },
   hakim: { name: 'Captain Hakim', title: 'Raider of Sahra', faction: 'sahra', role: 'captain' },
   zahir: { name: 'Captain Zahir', title: 'Captain of Qasr Sahra', faction: 'sahra', role: 'keep', capitalId: 'qasr-sahra' },
+  // Sylvanor.
+  edric: { name: 'King Edric Thorne', title: 'King of Sylvanor', faction: 'sylvanor', role: 'king' },
+  maerwyn: { name: 'Lady Maerwyn Thorne', title: 'Daughter of Sylvanor', faction: 'sylvanor', role: 'lady', court: 'sylvanor' },
+  roderick: { name: 'Captain Roderick', title: 'Captain of Sylvanor', faction: 'sylvanor', role: 'captain' },
+  elowen: { name: 'Captain Elowen', title: 'Captain of Sylvanor', faction: 'sylvanor', role: 'captain' },
+  bracken: { name: 'Captain Bracken', title: 'Raider of Sylvanor', faction: 'sylvanor', role: 'captain' },
+  aldous: { name: 'Captain Aldous', title: 'Captain of Sylvanor', faction: 'sylvanor', role: 'keep', capitalId: 'sylvanor' },
+  // Normark.
+  harald: { name: 'King Harald Norr', title: 'King of Normark', faction: 'normark', role: 'king' },
+  sigrun: { name: 'Lady Sigrun Norr', title: 'Daughter of Normark', faction: 'normark', role: 'lady', court: 'normark' },
+  soren: { name: 'Captain Soren', title: 'Captain of Normark', faction: 'normark', role: 'captain' },
+  ingrid: { name: 'Captain Ingrid', title: 'Captain of Normark', faction: 'normark', role: 'captain' },
+  vidar: { name: 'Captain Vidar', title: 'Raider of Normark', faction: 'normark', role: 'captain' },
+  haldor: { name: 'Captain Haldor', title: 'Captain of Norhold', faction: 'normark', role: 'keep', capitalId: 'norhold' },
 };
 export const LETTER_RULES = {
   postage: 2, // gold the courier asks to carry one letter
@@ -557,7 +640,7 @@ export const COMPANIONS = {
   },
   tam: {
     name: 'Tam Rooke', talent: 'scout', talentName: 'Scout', cost: 45,
-    desc: 'A hunter who knows every ridge and deer path in the four kingdoms. He rides ahead and watches for war parties.',
+    desc: 'A hunter who knows every ridge and deer path in every kingdom. He rides ahead and watches for war parties.',
     lines: [
       '‘There is a war party two hills east, my king. They have not seen us yet.’',
       '‘Wet ground and a low sun show every track. I will find them before they find you.’',
@@ -639,7 +722,7 @@ export const SMALL_EVENT_RULES = {
 // good) and costs more far away. Every town also has its own daily price drift, so the
 // best place to buy and sell changes from day to day.
 export const TRADE_RULES = {
-  goods: ['fish', 'ore', 'wool', 'spice'],
+  goods: ['fish', 'ore', 'wool', 'spice', 'timber', 'furs'],
   buyMarkup: 1.1, // you pay this share above the town's local price
   sellMarkdown: 0.9, // you get this share below the town's local price
   barterBuy: 0.03, // buying goods costs 3% less per rank of Barter
@@ -649,10 +732,22 @@ export const TRADE_RULES = {
 };
 // Local price factor of each trade good by the kingdom that rules the town.
 export const TRADE_GOOD_MUL = {
-  grey: { wool: 0.7, fish: 1.0, ore: 1.15, spice: 1.35 },
-  atland: { fish: 0.7, ore: 1.05, wool: 1.15, spice: 1.3 },
-  azarath: { ore: 0.7, wool: 1.05, fish: 1.15, spice: 1.2 },
-  sahra: { spice: 0.7, fish: 1.0, ore: 1.2, wool: 1.3 },
+  grey: { wool: 0.7, fish: 1.0, ore: 1.15, spice: 1.35, timber: 1.3, furs: 1.35 },
+  atland: { fish: 0.7, ore: 1.05, wool: 1.15, spice: 1.3, timber: 1.2, furs: 1.3 },
+  azarath: { ore: 0.7, wool: 1.05, fish: 1.15, spice: 1.2, timber: 1.15, furs: 1.25 },
+  sahra: { spice: 0.7, fish: 1.0, ore: 1.2, wool: 1.3, timber: 1.35, furs: 1.4 },
+  sylvanor: { timber: 0.7, furs: 1.1, fish: 1.05, ore: 1.2, wool: 1.2, spice: 1.35 },
+  normark: { furs: 0.7, fish: 1.05, wool: 1.1, ore: 1.15, spice: 1.3, timber: 1.25 },
+};
+
+// Boat building. A shipwright in a port town builds you a boat for gold. With a boat you
+// can cross the eastern sea to the forest kingdom of Sylvanor. Towns with `port: true` in
+// the settlement list have a shipyard.
+export const BOAT_RULES = {
+  name: 'Boat',
+  cost: 150, // gold paid to the shipwright
+  days: 1, // days the shipwright needs to finish the boat
+  desc: 'A strong boat with a sail. With it you can cross the eastern sea to the forest kingdom of Sylvanor.',
 };
 
 // Merchant caravans: one for each rival kingdom rolls between towns with goods to sell.
@@ -722,7 +817,7 @@ export const OUTLAW_PARTIES = [
 ].map((o) => ({ ...o, x: Math.round(o.x * MAP_SPREAD), z: Math.round(o.z * MAP_SPREAD) }));
 
 // kind: 'town' has a keep and walls; 'village' is a small hamlet.
-// The four capitals have capital: true. The old villages are now walled cities.
+// The capitals have capital: true. The old villages are now walled cities.
 // market: gear sold in that town (only while you own it). lootGood: goods you take from raids.
 const BASE_SETTLEMENTS = [
   // Kingdom of the Grey: west and south-west.
@@ -741,8 +836,8 @@ const BASE_SETTLEMENTS = [
   { id: 'nabooki', name: 'Nabooki', kind: 'town', faction: 'atland', x: 80, z: 270, market: ['hunting_bow', 'leather_jerkin'], lootGood: 'fish', desc: 'A walled city of archers and fletchers in the southern fields.' },
   { id: 'valrha', name: 'Valrha', kind: 'town', faction: 'atland', x: 280, z: 300, market: ['kraken_sabre'], lootGood: 'fish', desc: 'A southern walled city of weavers and net menders.' },
   { id: 'lantis', name: 'Lantis', kind: 'town', faction: 'atland', x: 100, z: 20, market: ['iron_spear', 'hunting_bow'], lootGood: 'fish', desc: 'A city of bowyers in the green heart of Atland.' },
-  { id: 'port-blackwater', name: 'Port Blackwater', kind: 'town', faction: 'atland', x: 400, z: 170, market: ['tidal_mail', 'tide_spear'], lootGood: 'fish', desc: 'Atland’s walled port on the eastern sea. Fishers and bowmen gather here.' },
-  { id: 'aquari', name: 'Aquari', kind: 'town', faction: 'atland', x: 370, z: -60, market: ['kraken_scale'], lootGood: 'fish', desc: 'A walled city of fishers and skiffs on the northern shore.' },
+  { id: 'port-blackwater', name: 'Port Blackwater', kind: 'town', faction: 'atland', port: true, x: 400, z: 170, market: ['tidal_mail', 'tide_spear'], lootGood: 'fish', desc: 'Atland’s walled port on the eastern sea. Fishers and bowmen gather here, and its shipyard builds boats for the crossing to Sylvanor.' },
+  { id: 'aquari', name: 'Aquari', kind: 'town', faction: 'atland', port: true, x: 370, z: -60, market: ['kraken_scale'], lootGood: 'fish', desc: 'A walled city of fishers and skiffs on the northern shore. Its shipwrights build boats for the sea crossing.' },
   { id: 'fennwick', name: 'Fennwick', kind: 'village', faction: 'atland', x: 190, z: 190, lootGood: 'fish', desc: 'A village of reed cutters and eel fishers.' },
   { id: 'saltmere', name: 'Saltmere', kind: 'village', faction: 'atland', x: 420, z: 40, lootGood: 'fish', desc: 'A village of salt pans on the eastern coast.' },
   { id: 'thornby', name: 'Thornby', kind: 'village', faction: 'atland', x: 170, z: 320, lootGood: 'fish', desc: 'A village of hedgers and net weavers.' },
@@ -768,6 +863,24 @@ const BASE_SETTLEMENTS = [
   { id: 'khalis', name: 'Khalis', kind: 'village', faction: 'sahra', x: 545, z: -575, lootGood: 'spice', desc: 'A village of spice growers beside a spring in the northern sands.' },
   { id: 'sabbah', name: 'Sabbah', kind: 'village', faction: 'sahra', x: 750, z: -410, lootGood: 'spice', desc: 'A village of weavers and dyers in the eastern dunes.' },
   { id: 'qanaf', name: 'Qanaf', kind: 'village', faction: 'sahra', x: 600, z: -345, lootGood: 'spice', desc: 'A village of herdsmen on the road south of the palace.' },
+
+  // Kingdom of Sylvanor: a forest island across the eastern sea. Reach it by boat from a
+  // port town such as Port Blackwater, Aquari or Oakhaven on the island's west shore.
+  { id: 'sylvanor', name: 'Sylvanor', kind: 'town', capital: true, faction: 'sylvanor', x: 780, z: 60, market: ['yew_longbow', 'oakheart_axe', 'greenwood_mail', 'hunting_bow'], lootGood: 'timber', desc: 'Capital of the Kingdom of Sylvanor. King Edric Thorne rules from a hall of living oak, ringed by tall green trees.' },
+  { id: 'oakhaven', name: 'Oakhaven', kind: 'town', faction: 'sylvanor', port: true, x: 702, z: 105, market: ['yew_longbow', 'greenwood_mail'], lootGood: 'timber', desc: 'The island’s harbour town on the west shore. Its shipyard builds boats for the crossing to the mainland.' },
+  { id: 'mossford', name: 'Mossford', kind: 'town', faction: 'sylvanor', x: 850, z: 110, market: ['oakheart_axe', 'leather_jerkin'], lootGood: 'timber', desc: 'A walled town of sawyers and coopers on the east side of the isle.' },
+  { id: 'thornwood', name: 'Thornwood', kind: 'town', faction: 'sylvanor', x: 775, z: 205, market: ['hunting_bow', 'greenwood_mail'], lootGood: 'timber', desc: 'A walled town of bowyers in the deep woods of the south isle.' },
+  { id: 'ferncombe', name: 'Ferncombe', kind: 'village', faction: 'sylvanor', x: 742, z: 155, lootGood: 'timber', desc: 'A village of charcoal burners and fern gatherers in a green dell.' },
+  { id: 'willowmere', name: 'Willowmere', kind: 'village', faction: 'sylvanor', x: 815, z: 35, lootGood: 'timber', desc: 'A village of fisher folk beside a willow pond.' },
+
+  // Kingdom of Normark: the snowy south, below the Grey and Atland.
+  { id: 'norhold', name: 'Norhold', kind: 'town', capital: true, faction: 'normark', x: 0, z: 520, market: ['frost_axe', 'ice_spear', 'bear_pelt'], lootGood: 'furs', desc: 'Capital of the Kingdom of Normark. King Harald Norr rules from a great timber hall beneath the snow peaks, warmed by long fires.' },
+  { id: 'skalberg', name: 'Skalberg', kind: 'town', faction: 'normark', x: -240, z: 465, market: ['frost_axe', 'iron_axe'], lootGood: 'furs', desc: 'A walled town of hunters and trappers on the western snowfields.' },
+  { id: 'snowmere', name: 'Snowmere', kind: 'town', faction: 'normark', x: 240, z: 460, market: ['bear_pelt', 'hunting_bow'], lootGood: 'furs', desc: 'A walled town beside a frozen lake on the eastern snowfields.' },
+  { id: 'whitecliff', name: 'Whitecliff', kind: 'town', faction: 'normark', x: -90, z: 615, market: ['ice_spear', 'leather_jerkin'], lootGood: 'furs', desc: 'A walled town of miners below the white cliffs in the far south.' },
+  { id: 'holmvik', name: 'Holmvik', kind: 'village', faction: 'normark', x: -345, z: 545, lootGood: 'furs', desc: 'A village of fowlers and fishers on the western ice.' },
+  { id: 'driftvale', name: 'Driftvale', kind: 'village', faction: 'normark', x: 330, z: 540, lootGood: 'furs', desc: 'A village of herdsmen who keep shaggy cattle in the snow.' },
+  { id: 'frostwick', name: 'Frostwick', kind: 'village', faction: 'normark', x: 85, z: 442, lootGood: 'furs', desc: 'A village of woodcutters on the road down from the Grey hills.' },
 ];
 export const SETTLEMENTS = BASE_SETTLEMENTS.map((s) => ({ ...s, x: Math.round(s.x * MAP_SPREAD), z: Math.round(s.z * MAP_SPREAD) }));
 
@@ -835,7 +948,7 @@ export const ROADS = [
   ['zubayr', 'khalis'],
   ['miraaj', 'qanaf'],
   ['miraaj', 'tadmor'],
-  // Border roads between the four realms
+  // Border roads between the realms
   ['grey-city', 'azarath'],
   ['grey-city', 'atlandus'],
   ['tempe', 'black-hill'],
@@ -849,4 +962,32 @@ export const ROADS = [
   ['miraaj', 'mustafall'],
   ['zubayr', 'mustafall'],
   ['tadmor', 'saltmere'],
+  // Sylvanor roads on the forest isle
+  ['sylvanor', 'oakhaven'],
+  ['sylvanor', 'mossford'],
+  ['sylvanor', 'thornwood'],
+  ['sylvanor', 'ferncombe'],
+  ['sylvanor', 'willowmere'],
+  ['oakhaven', 'ferncombe'],
+  ['ferncombe', 'thornwood'],
+  ['mossford', 'thornwood'],
+  ['mossford', 'willowmere'],
+  // Normark roads in the snowy south
+  ['norhold', 'skalberg'],
+  ['norhold', 'snowmere'],
+  ['norhold', 'whitecliff'],
+  ['norhold', 'frostwick'],
+  ['norhold', 'holmvik'],
+  ['skalberg', 'holmvik'],
+  ['snowmere', 'driftvale'],
+  ['whitecliff', 'holmvik'],
+  ['whitecliff', 'driftvale'],
+  ['whitecliff', 'frostwick'],
+  ['snowmere', 'frostwick'],
+  // Roads from the Grey and Atland down into Normark
+  ['dunmere', 'skalberg'],
+  ['millbrook', 'frostwick'],
+  ['winnebago', 'frostwick'],
+  ['thornby', 'snowmere'],
+  ['valrha', 'snowmere'],
 ];
