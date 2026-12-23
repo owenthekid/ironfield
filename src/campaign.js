@@ -5150,12 +5150,27 @@ export function createCampaign(opts = {}) {
     }
   }
 
-  // Put each label above its settlement. When two labels would overlap, move the lower one
-  // up or down a little (towns keep their place first). HUD boxes count as blocked space too.
+  // Put each label above its settlement. A label that finds no clear spot is hidden, so
+  // two names never sit on top of each other. HUD boxes count as blocked space too.
   const labelVec = new THREE.Vector3();
+  // How far a label may move from its place, in label heights: 0, one row up, one row down…
+  const LABEL_ROWS = [0, -1, 1, -2, 2];
+  // On a phone the whole map fits in a small window. Zoomed out, the map shows city names
+  // in small, flat tags; villages, war parties and caravans get their names once the
+  // player zooms in. The place you stand at or ride to always keeps its name.
+  const LABEL_MINOR_ZOOM = 1.6; // zoom at which villages, war parties and caravans get labels
+  const LABEL_COMPACT_ZOOM = 1.5; // below this zoom the labels use the small, flat style
+  function minorLabelsOn() {
+    return camZoom >= LABEL_MINOR_ZOOM;
+  }
+  function setCompactLabels(compact) {
+    for (const l of labels) l.el.classList.toggle('compact', compact);
+    for (const ep of warbands()) ep.labelEl.classList.toggle('compact', compact);
+    for (const c of caravans) c.labelEl.classList.toggle('compact', compact);
+  }
   function hudBoxes() {
     const placed = [];
-    for (const id of ['camp-where', 'camp-clock', 'camp-topright', 'camp-legend', 'camp-alert']) {
+    for (const id of ['camp-where', 'camp-clock', 'camp-topright', 'camp-legend', 'camp-hint', 'camp-alert']) {
       const el = $(id);
       if (!el || el.classList.contains('hidden')) continue;
       const r = logicalRect(el);
@@ -5164,43 +5179,57 @@ export function createCampaign(opts = {}) {
     }
     return placed;
   }
+  // Returns true when the label found a clear spot on the map.
   function placeOneLabel(el, worldPos, placed) {
     labelVec.copy(worldPos).project(camera);
     const x = (labelVec.x * 0.5 + 0.5) * lw;
     const y = (-labelVec.y * 0.5 + 0.5) * lh;
     const inside = labelVec.z < 1 && x > -30 && x < lw + 30 && y > -20 && y < lh + 20;
-    el.style.display = inside ? '' : 'none';
-    if (!inside) return;
+    if (!inside) {
+      el.style.display = 'none';
+      return false;
+    }
+    // Show the label before measuring it: a hidden label has no size.
+    el.style.display = '';
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const cx = Math.max(4 + w / 2, Math.min(lw - 4 - w / 2, x));
     const gap = h + 5;
-    let bestDy = 0;
-    let bestOverlap = Infinity;
-    for (const dy of [0, -gap, gap, -gap * 2, gap * 2, -gap * 3, gap * 3]) {
+    for (const row of LABEL_ROWS) {
+      const dy = row * gap;
       const cy = y + dy - 10 - h / 2;
       if (cy < 4 || cy > lh - 4) continue;
-      let overlap = 0;
+      let clear = true;
       for (const r of placed) {
         const ox = Math.min(cx + w / 2, r.x + r.w / 2) - Math.max(cx - w / 2, r.x - r.w / 2);
         const oy = Math.min(cy + h / 2, r.y + r.h / 2) - Math.max(cy - h / 2, r.y - r.h / 2);
-        if (ox > 0 && oy > 0) overlap += ox * oy;
+        if (ox > 0 && oy > 0) {
+          clear = false;
+          break;
+        }
       }
-      if (overlap < bestOverlap) {
-        bestOverlap = overlap;
-        bestDy = dy;
-        if (overlap === 0) break;
-      }
+      if (!clear) continue;
+      placed.push({ x: cx, y: cy, w, h });
+      el.style.display = '';
+      el.style.left = `${cx.toFixed(1)}px`;
+      el.style.top = `${(y + dy).toFixed(1)}px`;
+      return true;
     }
-    placed.push({ x: cx, y: y + bestDy - 10 - h / 2, w, h });
-    el.style.left = `${cx.toFixed(1)}px`;
-    el.style.top = `${(y + bestDy).toFixed(1)}px`;
+    // No clear spot: keep this name off the map.
+    el.style.display = 'none';
+    return false;
   }
-  function placeEnemyLabels(placed) {
+  // A siege matters most, then the war parties closest to your own.
+  function partyRank(ep) {
+    return ep.state === 'siege' ? -1 : Math.hypot(ep.x - party.x, ep.z - party.z);
+  }
+  // War parties and caravans move, so this also runs each frame.
+  function placePartyLabels(placed) {
     if (!lw || !lh) return;
     camera.updateMatrixWorld();
     let boxes = placed;
     if (!boxes) {
+      // Collect the boxes of the labels already on the map.
       boxes = hudBoxes();
       for (const l of labels) {
         if (l.el.style.display === 'none') continue;
@@ -5212,8 +5241,11 @@ export function createCampaign(opts = {}) {
         boxes.push({ x, y: y - 10 - h / 2, w, h });
       }
     }
-    for (const ep of warbands()) {
-      if (!ep.alive || (!ep.ally && ep.seen === false)) {
+    const minorOn = minorLabelsOn();
+    const shown = warbands().filter((ep) => ep.alive && (ep.ally || ep.seen !== false));
+    shown.sort((a, b) => partyRank(a) - partyRank(b));
+    for (const ep of shown) {
+      if (!minorOn && ep.state !== 'siege') {
         ep.labelEl.style.display = 'none';
         continue;
       }
@@ -5221,7 +5253,7 @@ export function createCampaign(opts = {}) {
       placeOneLabel(ep.labelEl, labelVec, boxes);
     }
     for (const c of caravans) {
-      if (!c.alive) {
+      if (!c.alive || !minorOn) {
         c.labelEl.style.display = 'none';
         continue;
       }
@@ -5232,10 +5264,24 @@ export function createCampaign(opts = {}) {
   function placeLabels() {
     if (!lw || !lh) return;
     camera.updateMatrixWorld();
+    setCompactLabels(camZoom < LABEL_COMPACT_ZOOM);
     const placed = hudBoxes();
-    const order = labels.slice().sort((a, b) => (b.place.kind === 'town') - (a.place.kind === 'town'));
-    for (const l of order) placeOneLabel(l.el, l.place.anchor, placed);
-    placeEnemyLabels(placed);
+    const minorOn = minorLabelsOn();
+    // The place you stand at or ride to comes first, then capitals, then other towns,
+    // then war parties and caravans, then villages. Two names never overlap.
+    const hereOrDest = (l) => l.place === atTown || (dest && dest.town === l.place);
+    const majors = labels.filter((l) => hereOrDest(l) || l.place.kind === 'town');
+    majors.sort((a, b) => (hereOrDest(b) ? 1 : 0) - (hereOrDest(a) ? 1 : 0) || (b.place.capital ? 1 : 0) - (a.place.capital ? 1 : 0));
+    for (const l of majors) placeOneLabel(l.el, l.place.anchor, placed);
+    placePartyLabels(placed);
+    for (const l of labels) {
+      if (l.place.kind === 'town' || hereOrDest(l)) continue;
+      if (!minorOn) {
+        l.el.style.display = 'none';
+        continue;
+      }
+      placeOneLabel(l.el, l.place.anchor, placed);
+    }
   }
 
   // Rebuild the town panel from the current place, army and day.
@@ -10147,7 +10193,7 @@ export function createCampaign(opts = {}) {
 
     updateHud();
     animateParty(dt, party.speed);
-    placeEnemyLabels();
+    placePartyLabels();
     saveTimer += dt;
     if (saveTimer >= 2) {
       saveTimer = 0;

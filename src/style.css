@@ -1713,6 +1713,28 @@ body.touch #camp-alert { top: calc(var(--sat) + 58px); font-size: 10px; padding:
 }
 body.touch .camp-label.enemy-label { font-size: 10px; padding: 4px 7px; }
 
+/* Zoomed out on a small screen the whole world fills a small window, so the names shrink
+   into small, flat tags. Flags rest until the map zooms in, and each label keeps its
+   colour so towns, war parties and caravans stay easy to tell apart. */
+.camp-label.compact {
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  padding: 1px 5px;
+  border-left-width: 2px;
+  border-radius: 3px;
+  background: rgba(19, 15, 11, 0.66);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+body.touch .camp-label.compact { padding: 2px 6px; }
+.camp-label.compact.village, body.touch .camp-label.compact.village { font-size: 9px; }
+.camp-label.compact .camp-flag { display: none; }
+.camp-label.compact.enemy-label, body.touch .camp-label.compact.enemy-label { font-size: 9px; padding: 1px 5px; background: rgba(52, 20, 14, 0.72); }
+body.touch .camp-label.compact.enemy-label { padding: 2px 6px; }
+.camp-label.compact.ally-label { background: rgba(46, 34, 16, 0.74); }
+.camp-label.compact.peace-label { background: rgba(30, 27, 21, 0.7); }
+.camp-label.compact.caravan-label { background: rgba(42, 32, 16, 0.74); }
+.camp-label.compact.dest { background: linear-gradient(180deg, #f0cf85, #c8973f); border-color: #f7dfa8; }
+
 .defeat-panel h1 { color: #f0a08e; }
 
 /* Keep the campaign menu buttons on screen on narrow screens. The zoom buttons sit in
