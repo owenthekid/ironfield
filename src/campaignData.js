@@ -303,6 +303,7 @@ export const SETTLEMENT_RULES = {
 };
 export const RAID_RECOVERY_DAYS = 2; // a raided village pays no tax and cannot be raided again until it recovers
 export const ENEMY_SIEGE_DAYS = 4; // days a lord camps outside a town before he storms it
+export const ENEMY_RAID_DAYS = 1; // days a warband spends at a village before the raid is done
 // Days a rival lord musters at home before he rides to war at the start of a campaign.
 export const LORD_MUSTER_DAYS = 6;
 // War parties this close to a capital ride to aid its garrison when it is attacked.

@@ -4161,6 +4161,9 @@ window.__ironfield = {
   campaignForceSiege(partyId, placeId) {
     return campaign ? campaign.forceSiege(partyId, placeId) : false;
   },
+  campaignForceRaid(partyId, placeId) {
+    return campaign ? campaign.forceRaid(partyId, placeId) : false;
+  },
   campaignSetTroops(t) {
     return campaign ? campaign.setTroops(t) : null;
   },

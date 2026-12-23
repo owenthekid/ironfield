@@ -7,7 +7,7 @@ import { CharacterPreview, attachRiderFigure } from './charModels.js';
 import {
   FACTIONS, SETTLEMENTS, ROADS, PARTY, PLAYER_FACTION, TROOPS, ITEMS, START,
   FACTION_TRAITS, ENEMY_PARTIES, PLAYER_LORDS, VILLAGE_MILITIA, CAPITAL_GARRISON, CAPITAL_CAPTAIN, WALL_ARCHER_MAX,
-  SETTLEMENT_RULES, RAID_RECOVERY_DAYS, ENEMY_SIEGE_DAYS, LORD_MUSTER_DAYS, CAPITAL_AID_RANGE, CONTRACT_RULES, ROYAL_QUESTS,
+  SETTLEMENT_RULES, RAID_RECOVERY_DAYS, ENEMY_SIEGE_DAYS, ENEMY_RAID_DAYS, LORD_MUSTER_DAYS, CAPITAL_AID_RANGE, CONTRACT_RULES, ROYAL_QUESTS,
   PRISONER_GOLD, WOUNDED_HEAL_SHARE, LORD_RANSOM, HOST_BONUS_CAP,
   DIPLOMACY_RULES, DIP_FACTIONS, RIVAL_DIPLOMACY_RULES, SKILLS, SKILL_MAX_RANK, COURTS, COURTSHIP_RULES,
   SIEGE_METHODS, FIEF_RULES, LETTER_CHARACTERS, LETTER_RULES,
@@ -1292,6 +1292,7 @@ export function createCampaign(opts = {}) {
       readyDay: isAlly ? 1 : (isLord ? LORD_MUSTER_DAYS : (def.role === 'captain' ? 2 : 1)),
       respawnDay: 0,
       siegeDaysLeft: 0,
+      raidDaysLeft: 0, // time left on a village raid, in days
       targetId: null,
       huntId: null,
       raidId: null,
@@ -2795,8 +2796,9 @@ export function createCampaign(opts = {}) {
     ep.ring.position.set(ep.x, 0.08, ep.z);
     const ordPlace = ep.order && ep.order.type !== 'attack' && ep.order.placeId ? byId.get(ep.order.placeId) : null;
     const ordFoe = ep.order && ep.order.type === 'attack' ? enemyParties.find((e) => e.id === ep.order.partyId) : null;
-    ep.labelEl.textContent = `${ep.name} · ${enemyTotal(ep)}${ep.aidId ? ' · aid' : ''}${ordPlace ? ` · raid ${ordPlace.name}` : ''}${ordFoe ? ` · attack ${ordFoe.name}` : ''}`;
-    ep.labelEl.classList.toggle('siege', ep.state === 'siege');
+    const raidPlace = ep.state === 'raid' ? byId.get(ep.raidId || ep.targetId) : null;
+    ep.labelEl.textContent = `${ep.name} · ${enemyTotal(ep)}${ep.aidId ? ' · aid' : ''}${raidPlace ? ` · raids ${raidPlace.name}` : ''}${ordPlace ? ` · raid ${ordPlace.name}` : ''}${ordFoe ? ` · attack ${ordFoe.name}` : ''}`;
+    ep.labelEl.classList.toggle('siege', ep.state === 'siege' || ep.state === 'raid');
   }
   function animateEnemy(ep, dt) {
     const m = ep.model;
@@ -2833,6 +2835,7 @@ export function createCampaign(opts = {}) {
       ep.readyDay = ep.ally ? 1 : (isOutlaw ? 1 : (isLord ? LORD_MUSTER_DAYS : (ep.role === 'captain' ? 2 : 1)));
       ep.respawnDay = 0;
       ep.siegeDaysLeft = 0;
+      ep.raidDaysLeft = 0;
       ep.targetId = null;
       ep.huntId = null;
       ep.raidId = null;
@@ -3025,7 +3028,7 @@ export function createCampaign(opts = {}) {
         })),
         enemies: enemyParties.map((ep) => ({
           id: ep.id, x: ep.x, z: ep.z, yaw: ep.yaw, alive: ep.alive, state: ep.state,
-          respawnDay: ep.respawnDay, readyDay: ep.readyDay, siegeDaysLeft: ep.siegeDaysLeft,
+          respawnDay: ep.respawnDay, readyDay: ep.readyDay, siegeDaysLeft: ep.siegeDaysLeft, raidDaysLeft: ep.raidDaysLeft || 0,
           targetId: ep.targetId, lastRaidId: ep.lastRaidId, raidId: ep.raidId || null, aidId: ep.aidId || null, troops: { ...ep.troops },
           plunder: ep.plunder || 0, lastRobDay: ep.lastRobDay || 0,
           turned: !!ep.turned, executed: !!ep.executed, traitor: ep.traitorDef ? { ...ep.traitorDef, troops: { ...ep.traitorDef.troops } } : null,
@@ -3408,6 +3411,7 @@ export function createCampaign(opts = {}) {
       ep.targetId = se.targetId || null;
       ep.lastRaidId = se.lastRaidId || null;
       ep.raidId = se.raidId || null;
+      ep.raidDaysLeft = Math.max(0, Number(se.raidDaysLeft) || 0);
       ep.plunder = clamp(Math.floor(se.plunder || 0), 0, OUTLAW_RULES.plunderMax);
       ep.lastRobDay = Math.max(0, Math.floor(se.lastRobDay || 0));
       const aidPlace = se.aidId ? byId.get(se.aidId) : null;
@@ -3418,6 +3422,24 @@ export function createCampaign(opts = {}) {
         ep.siegeDaysLeft = 0;
         ep.targetId = null;
         ep.aidId = null;
+      }
+      // A raid from an older or broken save must still make sense: keep it only when the
+      // raiders are still at a village that makes sense to raid.
+      if (ep.state === 'raid') {
+        const rv = byId.get(ep.raidId || ep.targetId);
+        const st = dipStatus(ep.faction);
+        const okRaid = !!(rv && rv.kind === 'village' && ep.raidDaysLeft > 0 && (ep.role === 'outlaw'
+          || (st === 'war' && rv.owner === PLAYER_FACTION && !isRaided(rv))
+          || (st === 'peace' && rv.owner !== PLAYER_FACTION && rivalWarFoes(ep.faction).includes(rv.owner) && !isRaided(rv))));
+        if (okRaid) {
+          ep.raidId = rv.id;
+          ep.targetId = rv.id;
+        } else {
+          ep.state = 'march';
+          ep.raidDaysLeft = 0;
+          ep.raidId = null;
+          ep.targetId = null;
+        }
       }
       ep.troops = { ...ep.defTroops, ...(se.troops || {}) };
       // A lord who was crowned king leads his host as the ruler of his realm.
@@ -4010,7 +4032,7 @@ export function createCampaign(opts = {}) {
     if (v && (v.kind !== 'village' || !foes.includes(v.owner))) v = null;
     if (!v) {
       const all = places.filter((q) => q.kind === 'village' && foes.includes(q.owner) && q.owner !== PLAYER_FACTION && sameLand(ep.x, ep.z, q.x, q.z));
-      const fresh = all.filter((q) => !isRaided(q) && q.id !== ep.lastRaidId);
+      const fresh = all.filter((q) => !isRaided(q) && !raidedNow(q) && q.id !== ep.lastRaidId);
       const pool = fresh.length ? fresh : all;
       let bd = Infinity;
       v = null;
@@ -4027,30 +4049,9 @@ export function createCampaign(opts = {}) {
       const d = Math.hypot(v.x - ep.x, v.z - ep.z);
       const reach = v.radius + 2.4;
       if (d <= reach) {
-        const defenders = garrisonTotal(v);
-        if (defenders > 0) {
-          const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
-          const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
-          ep.troops = loseFromTroops(ep.troops, enemyLoss);
-          loseFromGarrison(v, militiaLoss);
-        }
+        startRaidOnVillage(ep, v);
         const ownerF = FACTIONS[v.owner] || fallbackFaction;
-        if (enemyTotal(ep) <= 0) {
-          ep.alive = false;
-          ep.state = 'dead';
-          ep.respawnDay = day + respawnWait(ep);
-          ep.targetId = null;
-          syncEnemyVisual(ep);
-          rivalReport(`${v.name}'s militia drove off ${ep.name} of ${ep.factionDef.short}!`);
-        } else {
-          v.raidedDay = day;
-          v.garrison = zeroGarrison();
-          ep.lastRaidId = v.id;
-          ep.targetId = null;
-          syncEnemyVisual(ep);
-          bumpRival(ep.faction, v.owner, -RIVAL_DIPLOMACY_RULES.raidLoss);
-          rivalReport(`${ep.name} of ${ep.factionDef.short} raided ${v.name}, a village of ${ownerF.short}!`);
-        }
+        rivalReport(`${ep.name} of ${ep.factionDef.short} has started to raid ${v.name}, a village of ${ownerF.short}!`);
         return;
       }
       moveEnemyToward(ep, v.x, v.z, ep.speed, dt);
@@ -4136,6 +4137,8 @@ export function createCampaign(opts = {}) {
     const place = v.owner === PLAYER_FACTION ? v.name : `${v.name}, a village of ${ownerF.short}`;
     ep.raidId = null;
     ep.targetId = null;
+    ep.raidDaysLeft = 0;
+    ep.state = 'march';
     let msg;
     let cue;
     if (defenders > 0 && bandStr < defStr * R.raidMinShare) {
@@ -4164,6 +4167,129 @@ export function createCampaign(opts = {}) {
     syncEnemyVisual(ep);
     updateLabelStates();
     outlawReport(msg, !!ep.seen || v.owner === PLAYER_FACTION, cue);
+  }
+  // ---------- Village raids take time
+  // A raiding warband stops at the edge of the village and needs about a day to plunder it.
+  // That gives you time to ride to the village and drive the raiders off in battle. While
+  // your party stands in the village, the raiders hold off.
+  function raidedNow(p) {
+    return enemyParties.some((e) => e.alive && e.state === 'raid' && (e.raidId === p.id || e.targetId === p.id));
+  }
+  function startRaidOnVillage(ep, v) {
+    ep.state = 'raid';
+    ep.raidDaysLeft = ENEMY_RAID_DAYS;
+    ep.raidId = v.id;
+    ep.targetId = v.id;
+    ep.speedNow = 0;
+    // Stand at the edge of the village on the side the warband came from.
+    const dx = ep.x - v.x;
+    const dz = ep.z - v.z;
+    const d = Math.hypot(dx, dz) || 1;
+    ep.x = clamp(v.x + (dx / d) * (v.radius + 2.0), PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+    ep.z = clamp(v.z + (dz / d) * (v.radius + 2.0), PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+    ep.yaw = Math.atan2(v.x - ep.x, v.z - ep.z);
+    syncEnemyVisual(ep);
+    updateLabelStates();
+  }
+  function cancelRaid(ep) {
+    ep.state = 'march';
+    ep.raidDaysLeft = 0;
+    ep.raidId = null;
+    ep.targetId = null;
+    syncEnemyVisual(ep);
+    updateLabelStates();
+  }
+  function tickEnemyRaid(ep, dt) {
+    const v = byId.get(ep.raidId || ep.targetId);
+    const st = dipStatus(ep.faction);
+    const ok = !!(v && v.kind === 'village' && !isRaided(v) && (st === 'war'
+      ? v.owner === PLAYER_FACTION
+      : st === 'peace' && v.owner !== PLAYER_FACTION && rivalWarFoes(ep.faction).includes(v.owner)));
+    if (!ok) { cancelRaid(ep); return; }
+    // You stand in the village: the raiders hold off while your host is there.
+    if (atTown === v && healthyTroops() >= 1) return;
+    ep.raidDaysLeft -= dt / DAY_LENGTH;
+    if (ep.raidDaysLeft > 0) return;
+    ep.raidDaysLeft = 0;
+    if (st === 'war') finishAtWarRaid(ep, v);
+    else finishRivalRaid(ep, v);
+  }
+  function tickOutlawRaid(ep, dt) {
+    const v = byId.get(ep.raidId || ep.targetId);
+    if (!v || v.kind !== 'village' || isRaided(v)) { cancelRaid(ep); return; }
+    if (atTown === v && healthyTroops() >= 1) return;
+    ep.raidDaysLeft -= dt / DAY_LENGTH;
+    if (ep.raidDaysLeft > 0) return;
+    ep.raidDaysLeft = 0;
+    outlawRaidVillage(ep, v);
+  }
+  // A war party at war with the Grey finishes its raid on one of your villages.
+  function finishAtWarRaid(ep, v) {
+    const defenders = garrisonTotal(v);
+    if (defenders > 0) {
+      const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
+      const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
+      ep.troops = loseFromTroops(ep.troops, enemyLoss);
+      loseFromGarrison(v, militiaLoss);
+    }
+    ep.raidDaysLeft = 0;
+    ep.raidId = null;
+    ep.targetId = null;
+    ep.state = 'march';
+    let msg;
+    let cue;
+    if (enemyTotal(ep) <= 0) {
+      ep.alive = false;
+      ep.state = 'dead';
+      ep.respawnDay = day + respawnWait(ep);
+      msg = `${v.name}'s militia drove off ${ep.name}!`;
+      cue = 'good';
+    } else {
+      v.raidedDay = day;
+      v.garrison = zeroGarrison();
+      resetFinalePeace();
+      ep.lastRaidId = v.id;
+      msg = `${ep.name} raided ${v.name}! It pays no tax until it recovers.`;
+      cue = 'warn';
+    }
+    syncEnemyVisual(ep);
+    updateLabelStates();
+    if (cue) sfxc(cue);
+    showToast(msg);
+    pendingReport = msg;
+    lastReport = pendingReport;
+    save();
+  }
+  // A rival war party finishes its raid on a village of another rival kingdom.
+  function finishRivalRaid(ep, v) {
+    const ownerF = FACTIONS[v.owner] || fallbackFaction;
+    const defenders = garrisonTotal(v);
+    if (defenders > 0) {
+      const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
+      const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
+      ep.troops = loseFromTroops(ep.troops, enemyLoss);
+      loseFromGarrison(v, militiaLoss);
+    }
+    ep.raidDaysLeft = 0;
+    ep.raidId = null;
+    ep.targetId = null;
+    ep.state = 'march';
+    let msg;
+    if (enemyTotal(ep) <= 0) {
+      ep.alive = false;
+      ep.state = 'dead';
+      ep.respawnDay = day + respawnWait(ep);
+      msg = `${v.name}'s militia drove off ${ep.name} of ${ep.factionDef.short}!`;
+    } else {
+      v.raidedDay = day;
+      v.garrison = zeroGarrison();
+      ep.lastRaidId = v.id;
+      bumpRival(ep.faction, v.owner, -RIVAL_DIPLOMACY_RULES.raidLoss);
+      msg = `${ep.name} of ${ep.factionDef.short} raided ${v.name}, a village of ${ownerF.short}!`;
+    }
+    syncEnemyVisual(ep);
+    updateLabelStates();
+    rivalReport(msg);
   }
   // Move one outlaw band for a tick: hunt the player when stronger, ride down the nearest
   // caravan in sight, raid the nearest village its band can take in any kingdom (choosing
@@ -4226,7 +4352,7 @@ export function createCampaign(opts = {}) {
       let other = null;
       let otherD = Infinity;
       for (const q of places) {
-        if (q.kind !== 'village' || isRaided(q) || q.id === ep.lastRaidId) continue;
+        if (q.kind !== 'village' || isRaided(q) || raidedNow(q) || q.id === ep.lastRaidId) continue;
         if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
         if (warbandStrength(ep) < troopStrength(garrisonTroops(q)) * R.raidMinShare) continue;
         const d = Math.hypot(q.x - ep.x, q.z - ep.z);
@@ -4245,11 +4371,20 @@ export function createCampaign(opts = {}) {
       if (v) ep.raidId = v.id;
     }
     if (v) {
-      ep.state = 'march';
-      ep.targetId = null;
       const d = Math.hypot(v.x - ep.x, v.z - ep.z);
-      if (d <= v.radius + 2.4) outlawRaidVillage(ep, v);
-      else moveEnemyToward(ep, v.x, v.z, ep.speed, dt);
+      if (d <= v.radius + 2.4) {
+        startRaidOnVillage(ep, v);
+        const ownerF = FACTIONS[v.owner] || fallbackFaction;
+        const place = v.owner === PLAYER_FACTION ? v.name : `${v.name}, a village of ${ownerF.short}`;
+        const msg = v.owner === PLAYER_FACTION
+          ? `${ep.name} has started to raid ${v.name}! Ride to ${v.name} and drive them off before the raid is done.`
+          : `${ep.name} has started to raid ${place}!`;
+        outlawReport(msg, !!ep.seen || v.owner === PLAYER_FACTION, 'warn');
+      } else {
+        ep.state = 'march';
+        ep.targetId = null;
+        moveEnemyToward(ep, v.x, v.z, ep.speed, dt);
+      }
       return;
     }
     // 3. Nothing to take: hold the camp.
@@ -4274,6 +4409,7 @@ export function createCampaign(opts = {}) {
             ep.readyDay = day + 1;
             ep.targetId = null;
             ep.raidId = null;
+            ep.raidDaysLeft = 0;
             ep.lastRaidId = null;
             ep.plunder = 0;
             ep.lastRobDay = 0;
@@ -4290,11 +4426,20 @@ export function createCampaign(opts = {}) {
               ep.state = 'muster';
               ep.readyDay = day + 1;
               ep.siegeDaysLeft = 0;
+              ep.raidDaysLeft = 0;
+              ep.raidId = null;
               ep.targetId = null;
               syncEnemyVisual(ep);
             }
           }
         }
+        continue;
+      }
+      // A raid on a village: the warband waits at the village edge until the raid is done.
+      if (ep.state === 'raid') {
+        if (ep.role === 'outlaw') tickOutlawRaid(ep, dt);
+        else tickEnemyRaid(ep, dt);
+        animateEnemy(ep, dt);
         continue;
       }
       // Outlaw bands follow their own rules: no kingdom, no sieges and no wars.
@@ -4410,7 +4555,7 @@ export function createCampaign(opts = {}) {
           // A lord who cannot outnumber a castle's garrison raids villages instead.
           if (seat && (seat.kind !== 'town' || enemyTotal(ep) > garrisonTotal(seat))) target = seat;
           if (!target) {
-            const vs = reach.filter((p) => !isRaided(p) && p.id !== ep.lastRaidId);
+            const vs = reach.filter((p) => !isRaided(p) && !raidedNow(p) && p.id !== ep.lastRaidId);
             const pool = vs.length ? vs : reach;
             if (pool.length) target = pool[Math.floor(Math.random() * pool.length)];
           }
@@ -4445,38 +4590,17 @@ export function createCampaign(opts = {}) {
           pendingReport = msg;
           lastReport = pendingReport;
           save();
+        } else if (isRaided(target) || raidedNow(target)) {
+          // Another raid already took or is working on this village: look for other work.
+          ep.targetId = null;
+          syncEnemyVisual(ep);
         } else {
-          const defenders = garrisonTotal(target);
-          if (defenders > 0) {
-            const enemyLoss = Math.min(enemyTotal(ep), Math.max(1, Math.ceil(defenders * 0.5)));
-            const militiaLoss = Math.min(defenders, Math.max(1, Math.ceil(enemyTotal(ep) * 0.25)));
-            ep.troops = loseFromTroops(ep.troops, enemyLoss);
-            loseFromGarrison(target, militiaLoss);
-          }
-          if (enemyTotal(ep) <= 0) {
-            ep.alive = false;
-            ep.state = 'dead';
-            ep.respawnDay = day + 3;
-            ep.targetId = null;
-            syncEnemyVisual(ep);
-            const msg = `${target.name}'s militia drove off ${ep.name}!`;
-            sfxc('good');
-            showToast(msg);
-            pendingReport = msg;
-            lastReport = pendingReport;
-          } else {
-            target.raidedDay = day;
-            target.garrison = zeroGarrison();
-            resetFinalePeace();
-            ep.lastRaidId = target.id;
-            ep.targetId = null;
-            syncEnemyVisual(ep);
-            const msg = `${ep.name} raided ${target.name}! It pays no tax until it recovers.`;
-            sfxc('warn');
-            showToast(msg);
-            pendingReport = msg;
-            lastReport = pendingReport;
-          }
+          startRaidOnVillage(ep, target);
+          const msg = `${ep.name} has started to raid ${target.name}! Ride to ${target.name} and drive them off before the raid is done.`;
+          sfxc('warn');
+          showToast(msg);
+          pendingReport = msg;
+          lastReport = pendingReport;
           save();
         }
       } else {
@@ -4518,6 +4642,8 @@ export function createCampaign(opts = {}) {
     win.troops = loseFromTroops(win.troops, winLoss);
     const wiped = warbandTotal(lose) <= 0;
     lose.siegeDaysLeft = 0;
+    lose.raidDaysLeft = 0;
+    lose.raidId = null;
     lose.targetId = null;
     lose.rivalId = null;
     if (wiped) {
@@ -4539,6 +4665,8 @@ export function createCampaign(opts = {}) {
     } else {
       win.state = 'march';
       win.targetId = null;
+      win.raidId = null;
+      win.raidDaysLeft = 0;
     }
     win.rivalId = null;
     // A skirmish between two rival kingdoms makes both sides tire of their war a little.
@@ -5117,17 +5245,32 @@ export function createCampaign(opts = {}) {
     else if (party.moving) status = 'Riding across the land';
     else if (atTown) status = `At ${atTown.name}`;
     setText($status, 'status', status);
-    // Siege warning under the clock, or the goal of the Last Chapter.
+    // Siege and raid warnings under the clock, or the goal of the Last Chapter.
     const sieges = enemyParties.filter((ep) => ep.alive && ep.state === 'siege');
-    const showFinale = !sieges.length && !defeatOpen && allCapitalsOwned() && finale.started && !finale.done;
+    const raids = enemyParties.filter((ep) => {
+      if (!ep.alive || ep.state !== 'raid') return false;
+      const v = byId.get(ep.raidId || ep.targetId);
+      return !!(v && v.kind === 'village' && v.owner === PLAYER_FACTION);
+    });
+    const showFinale = !sieges.length && !raids.length && !defeatOpen && allCapitalsOwned() && finale.started && !finale.done;
     $alert.classList.toggle('finale', showFinale);
-    if (sieges.length && !defeatOpen) {
-      const minDays = Math.min(...sieges.map((ep) => ep.siegeDaysLeft));
-      const parts = sieges.map((ep) => {
+    if ((sieges.length || raids.length) && !defeatOpen) {
+      const parts = [];
+      for (const ep of sieges) {
         const t = ep.targetId ? byId.get(ep.targetId) : null;
-        return `${ep.name} besieges ${t ? t.name : 'a town'}`;
-      });
-      $alert.textContent = `${parts.join(' · ')} — ${minDays} ${minDays === 1 ? 'day' : 'days'} left`;
+        parts.push(`${ep.name} besieges ${t ? t.name : 'a town'}`);
+      }
+      for (const ep of raids) {
+        const v = byId.get(ep.raidId || ep.targetId);
+        parts.push(`${ep.name} is raiding ${v.name}`);
+      }
+      let text = parts.join(' · ');
+      if (sieges.length) {
+        const minDays = Math.min(...sieges.map((ep) => ep.siegeDaysLeft));
+        text += ` — ${minDays} ${minDays === 1 ? 'day' : 'days'} left`;
+      }
+      if (raids.length) text += `${sieges.length ? ' · ' : ' — '}ride to the village and drive the raiders off`;
+      $alert.textContent = text;
       $alert.classList.remove('hidden');
     } else if (showFinale) {
       $alert.textContent = finaleReady()
@@ -5219,9 +5362,9 @@ export function createCampaign(opts = {}) {
     el.style.display = 'none';
     return false;
   }
-  // A siege matters most, then the war parties closest to your own.
+  // A siege or a raid matters most, then the war parties closest to your own.
   function partyRank(ep) {
-    return ep.state === 'siege' ? -1 : Math.hypot(ep.x - party.x, ep.z - party.z);
+    return ep.state === 'siege' || ep.state === 'raid' ? -1 : Math.hypot(ep.x - party.x, ep.z - party.z);
   }
   // War parties and caravans move, so this also runs each frame.
   function placePartyLabels(placed) {
@@ -5245,7 +5388,7 @@ export function createCampaign(opts = {}) {
     const shown = warbands().filter((ep) => ep.alive && (ep.ally || ep.seen !== false));
     shown.sort((a, b) => partyRank(a) - partyRank(b));
     for (const ep of shown) {
-      if (!minorOn && ep.state !== 'siege') {
+      if (!minorOn && ep.state !== 'siege' && ep.state !== 'raid') {
         ep.labelEl.style.display = 'none';
         continue;
       }
@@ -5309,6 +5452,15 @@ export function createCampaign(opts = {}) {
         html += `<div class="town-row"><button class="act-btn war" type="button" data-act="defend"${healthyTroops() < 1 ? ' disabled' : ''}>Defend the castle <em>Battle</em></button></div>`;
         const rideToAid = allyParties.filter((a) => a.alive && a.aidId === p.id);
         html += `<div class="town-note">${atGates.name} is at the gates with ${enemyTotal(atGates)} men. You, your party of ${healthyTroops()} and the garrison of ${garrisonTotal(p)} hold ${p.name}'s castle.${rideToAid.length ? ` Riding to aid: ${rideToAid.map((a) => `${a.name} (${enemyTotal(a)} men)`).join(', ')}.` : ''}</div>`;
+      }
+      // Raiders at a village: your men can drive them off in battle.
+      const villageRaiders = p.kind === 'village'
+        ? enemyParties.filter((e) => e.alive && e.state === 'raid' && (e.raidId === p.id || e.targetId === p.id))
+        : [];
+      if (villageRaiders.length) {
+        const raider = villageRaiders[0];
+        html += `<div class="town-row"><button class="act-btn war" type="button" data-act="drive"${healthyTroops() < 1 ? ' disabled' : ''}>Drive off the raiders <em>Battle</em></button></div>`;
+        html += `<div class="town-note">${raider.name} is raiding ${p.name} with ${enemyTotal(raider)} men. While your party holds the village, the raiders hold off. Drive them off before the raid is done; if you fall, they go on with the raid.</div>`;
       }
       // The Last Chapter: after all capitals are won, keep the peace, then hold the
       // coronation games at Grey City.
@@ -6777,10 +6929,12 @@ export function createCampaign(opts = {}) {
     for (const ep of enemyParties) {
       if (ep.faction !== faction) continue;
       ep.siegeDaysLeft = 0;
+      ep.raidDaysLeft = 0;
+      ep.raidId = null;
       ep.targetId = null;
       ep.rivalId = null;
       ep.aidId = null;
-      if (ep.state === 'siege' || ep.state === 'aid' || ep.state === 'hunt' || ep.state === 'flee' || ep.state === 'engage') ep.state = 'march';
+      if (ep.state === 'siege' || ep.state === 'raid' || ep.state === 'aid' || ep.state === 'hunt' || ep.state === 'flee' || ep.state === 'engage') ep.state = 'march';
       ep.readyDay = Math.max(ep.readyDay, day + 1);
       syncEnemyVisual(ep);
     }
@@ -6794,6 +6948,8 @@ export function createCampaign(opts = {}) {
       ep.aidId = null;
       ep.rivalId = null;
       ep.siegeDaysLeft = 0;
+      ep.raidDaysLeft = 0;
+      ep.raidId = null;
       ep.state = 'march';
       ep.readyDay = day + 1;
       syncEnemyVisual(ep);
@@ -6814,6 +6970,8 @@ export function createCampaign(opts = {}) {
       ep.state = 'dead';
       ep.targetId = null;
       ep.siegeDaysLeft = 0;
+      ep.raidDaysLeft = 0;
+      ep.raidId = null;
       ep.aidId = null;
       ep.rivalId = null;
       ep.respawnDay = day + 99999;
@@ -8697,12 +8855,14 @@ export function createCampaign(opts = {}) {
         addFood(FOOD_RULES.lootKind, food);
         addItem(good, goods);
         const prisoners = takePrisoners();
+        const savedVillage = ep && ep.state === 'raid' ? byId.get(ep.raidId || ep.targetId) : null;
         let lordNote = '';
         if (ep) {
           ep.alive = false;
           ep.state = 'dead';
           ep.targetId = null;
           ep.raidId = null;
+          ep.raidDaysLeft = 0;
           ep.siegeDaysLeft = 0;
           ep.troops = { ...ep.defTroops };
           ep.plunder = 0;
@@ -8721,7 +8881,8 @@ export function createCampaign(opts = {}) {
         const plunderNote = plunder > 0 ? ` (${plunder} gold of it was stolen plunder)` : '';
         report = `You defeated ${foe}. Loot: ${gold} gold${plunderNote}, ${food} food, ${goods} ${ITEMS[good].name}.` +
           (prisoners ? ` ${prisoners} ${prisoners === 1 ? 'prisoner' : 'prisoners'} taken.` : '') +
-          (c.dead + c.wounded > 0 ? ` You lost ${casText(c)}.` : ' You lost no one.') + lordNote +
+          (c.dead + c.wounded > 0 ? ` You lost ${casText(c)}.` : ' You lost no one.') +
+          (savedVillage ? ` The raid on ${savedVillage.name} is broken.` : '') + lordNote +
           (done.length ? ` ${done.join(' ')}` : '') + dipNote + (raiderAid ? ` ${raiderAid.text}` : '');
         rows.push(menRow(c));
         rows.push(foeRow(prisoners));
@@ -9583,6 +9744,16 @@ export function createCampaign(opts = {}) {
     sfxc('horn');
     exit();
     opts.onBattle(fight);
+  }
+
+  // Drive off a warband that is raiding a village you stand in: a field battle on the spot.
+  function driveOffRaiders() {
+    const p = openPanelFor;
+    if (!p || !opts.onBattle) return;
+    const ep = enemyParties.find((e) => e.alive && e.state === 'raid' && (e.raidId === p.id || e.targetId === p.id));
+    if (!ep) { townSay('No raiders are at this village.'); return; }
+    if (healthyTroops() < 1) { townSay('You need at least 1 fit troop to fight.'); return; }
+    startBattleFromParty(ep);
   }
 
   function setDestination(x, z, town = null) {
@@ -10477,6 +10648,7 @@ export function createCampaign(opts = {}) {
     else if (act === 'imprison') doImprison(btn.dataset.lord);
     else if (act === 'execute-lord') doExecuteLord(btn.dataset.lord);
     else if (act === 'raid' || act === 'siege' || act === 'defend') startBattleFromTown(act);
+    else if (act === 'drive') driveOffRaiders();
     else if (act === 'siege-start') doStartSiege(btn.dataset.method);
     else if (act === 'siege-cancel') doCancelSiege();
     else if (act === 'tournament') doStartTournament();
@@ -10822,6 +10994,7 @@ export function createCampaign(opts = {}) {
         readyDay: ep.readyDay,
         respawnDay: ep.respawnDay,
         siegeDaysLeft: ep.siegeDaysLeft,
+        raidDaysLeft: ep.raidDaysLeft || 0,
         targetId: ep.targetId,
         aidId: ep.aidId || null,
         lastRaidId: ep.lastRaidId,
@@ -11169,6 +11342,7 @@ export function createCampaign(opts = {}) {
       if (typeof patch.readyDay === 'number') w.readyDay = Math.max(1, Math.floor(patch.readyDay));
       if (typeof patch.lastRobDay === 'number') w.lastRobDay = Math.max(0, Math.floor(patch.lastRobDay));
       if (patch.raidId !== undefined) w.raidId = patch.raidId || null;
+      if (typeof patch.raidDaysLeft === 'number') w.raidDaysLeft = Math.max(0, Math.min(ENEMY_RAID_DAYS, patch.raidDaysLeft));
       updateWarbandVisibility();
       syncEnemyVisual(w);
       return { id: w.id, x: +w.x.toFixed(2), z: +w.z.toFixed(2), plunder: w.plunder || 0, readyDay: w.readyDay };
@@ -11205,6 +11379,17 @@ export function createCampaign(opts = {}) {
       ep.z = t.z - 0.6;
       syncEnemyVisual(ep);
       return true;
+    },
+    // Test helper: start a raid on a village at once.
+    forceRaid: (partyId, placeId) => {
+      const ep = enemyParties.find((e) => e.id === partyId);
+      const v = byId.get(placeId);
+      if (!ep || !v || v.kind !== 'village') return false;
+      ep.alive = true;
+      ep.seen = true;
+      startRaidOnVillage(ep, v);
+      save();
+      return { state: ep.state, raidDaysLeft: +ep.raidDaysLeft.toFixed(4) };
     },
     // Test helpers: read or set the Last Chapter, and take every capital at once.
     finale: () => ({ ...finale, goal: FINALE_RULES.peaceDays, ready: finaleReady() }),
