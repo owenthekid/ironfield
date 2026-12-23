@@ -448,6 +448,16 @@ export const GRAND_TOURNAMENT = {
   greetFavour: 2, // favour gained by greeting a guest from a rival kingdom at the feast (once per guest)
 };
 
+// The Last Chapter, after the war is won: all five capitals are yours, but a king must
+// also rule in peace. Keep the peace in the Grey's lands for peaceDays days (no Grey
+// village raided), then hold the coronation games at Grey City. Rival kings come to the
+// games and the feast, and the champion is crowned before them all.
+export const FINALE_RULES = {
+  peaceDays: 30, // days of peace in the Grey's lands
+  rounds: GRAND_TOURNAMENT.rounds, // same fighting pit format as a grand tournament
+  prize: 1000, // gold for the champion of the coronation games
+};
+
 // Skills you raise with skill points earned from experience. Each rank has the listed effect.
 // The four weapon skills match the `skill` field on weapon items. Only the skill that
 // matches the weapon in your hand adds damage; the others wait for you to equip that kind.

@@ -12,7 +12,7 @@ import {
   DIPLOMACY_RULES, DIP_FACTIONS, RIVAL_DIPLOMACY_RULES, SKILLS, SKILL_MAX_RANK, COURTS, COURTSHIP_RULES,
   SIEGE_METHODS, FIEF_RULES, LETTER_CHARACTERS, LETTER_RULES,
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
-  FOODS, FOOD_RULES, GRAND_TOURNAMENT, LADY_TALK,
+  FOODS, FOOD_RULES, GRAND_TOURNAMENT, FINALE_RULES, LADY_TALK,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
   COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
   OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES,
@@ -1156,6 +1156,10 @@ export function createCampaign(opts = {}) {
   const $summaryBtn = $('camp-clock');
   const $summaryLabel = $('camp-summary-label');
   const $winPanel = $('camp-win');
+  const $winEyebrow = $('camp-win-eyebrow');
+  const $winTitle = $('camp-win-title');
+  const $winText = $('camp-win-text');
+  const $winBtn = $('camp-win-btn');
   const $alert = $('camp-alert');
   const $defeatPanel = $('camp-defeat');
   const $defeatText = $('camp-defeat-text');
@@ -1446,6 +1450,10 @@ export function createCampaign(opts = {}) {
   let pausedOpen = false; // the map pause overlay
   let winOpen = false;
   let winShown = false;
+  let winMode = 'won'; // which screen the win overlay shows: 'won' or 'crowned'
+  // The Last Chapter after the war is won: rule in peace for FINALE_RULES.peaceDays days,
+  // then hold the coronation games at Grey City.
+  const finale = { started: false, peaceDays: 0, peaceBrokenDay: 0, endedDay: 0, done: false };
   let defeatOpen = false;
   let defeatBy = '';
   let encounterCooldown = 0;
@@ -2938,7 +2946,7 @@ export function createCampaign(opts = {}) {
         companions: Object.fromEntries(hiredCompanions().map((id) => [id, { level: companions[id].level, xp: companions[id].xp, awayUntilDay: companions[id].awayUntilDay || 0, awayTo: companions[id].awayTo || '' }])),
         lordLoyalty: Object.fromEntries(Object.keys(lordLoyalty).map((id) => [id, { ...lordLoyalty[id] }])),
         tournament: tournament ? { ...tournament, guests: tournament.guests ? [...tournament.guests] : [] } : null,
-        feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
+        feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted }, coronation: !!feast.coronation } : null,
         rivalEvents: Object.fromEntries(DIP_FACTIONS.map((f) => [f, rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null])),
         caravans: caravans.map((c) => ({ id: c.id, x: c.x, z: c.z, yaw: c.yaw, destId: c.destId, wait: c.wait, escort: c.escort, escortReward: c.escortReward, goods: { ...c.goods }, gold: c.gold, alive: c.alive })),
         talkGreetDays: { ...talkGreetDays },
@@ -2949,6 +2957,7 @@ export function createCampaign(opts = {}) {
         chronicle: chronicle.map((d) => ({ day: d.day, items: [...d.items] })),
         lastReport,
         winShown,
+        finale: { started: finale.started, peaceDays: finale.peaceDays, peaceBrokenDay: finale.peaceBrokenDay, endedDay: finale.endedDay, done: finale.done },
         defeatOpen,
         defeatBy,
       };
@@ -3106,7 +3115,7 @@ export function createCampaign(opts = {}) {
     if (data.feast && byId.get(data.feast.placeId) && Array.isArray(data.feast.guests)) {
       const guests = data.feast.guests.filter((id) => LETTER_CHARACTERS[id]);
       if (guests.length) {
-        feast = { placeId: data.feast.placeId, guests, greeted: {} };
+        feast = { placeId: data.feast.placeId, guests, greeted: {}, coronation: !!data.feast.coronation };
         for (const id of guests) if (data.feast.greeted && data.feast.greeted[id]) feast.greeted[id] = true;
       }
     }
@@ -3424,6 +3433,12 @@ export function createCampaign(opts = {}) {
     summaryUnread = 0;
     lastReport = data.lastReport || '';
     winShown = !!data.winShown;
+    finale.started = !!(data.finale && data.finale.started);
+    finale.done = !!(data.finale && data.finale.done);
+    finale.peaceDays = data.finale && typeof data.finale.peaceDays === 'number' ? Math.max(0, Math.floor(data.finale.peaceDays)) : 0;
+    finale.peaceBrokenDay = data.finale && typeof data.finale.peaceBrokenDay === 'number' ? Math.floor(data.finale.peaceBrokenDay) : 0;
+    finale.endedDay = data.finale && typeof data.finale.endedDay === 'number' ? Math.floor(data.finale.endedDay) : 0;
+    winMode = 'won';
     defeatOpen = !!data.defeatOpen;
     defeatBy = data.defeatBy || '';
     updateWarbandVisibility();
@@ -3520,6 +3535,7 @@ export function createCampaign(opts = {}) {
     placeLabels();
     winOpen = false;
     winShown = false;
+    resetFinale();
     defeatOpen = false;
     defeatBy = '';
     encounterCooldown = 0;
@@ -3661,6 +3677,7 @@ export function createCampaign(opts = {}) {
         // The old kingdom's villages return with its capital.
         const backIds = claimKingdom(backFaction, ep.faction);
         winShown = false;
+        resetFinale();
         ep.siegeDaysLeft = 0;
         ep.targetId = null;
         ep.state = 'march';
@@ -4032,6 +4049,7 @@ export function createCampaign(opts = {}) {
       ep.troops = loseFromTroops(ep.troops, loss);
       v.raidedDay = day;
       v.garrison = zeroGarrison();
+      resetFinalePeace();
       ep.lastRaidId = v.id;
       const gold = randInt(R.raidGoldMin, R.raidGoldMax);
       ep.plunder = Math.min(R.plunderMax, (ep.plunder || 0) + gold);
@@ -4345,6 +4363,7 @@ export function createCampaign(opts = {}) {
           } else {
             target.raidedDay = day;
             target.garrison = zeroGarrison();
+            resetFinalePeace();
             ep.lastRaidId = target.id;
             ep.targetId = null;
             syncEnemyVisual(ep);
@@ -4992,8 +5011,10 @@ export function createCampaign(opts = {}) {
     else if (party.moving) status = 'Riding across the land';
     else if (atTown) status = `At ${atTown.name}`;
     setText($status, 'status', status);
-    // Siege warning under the clock.
+    // Siege warning under the clock, or the goal of the Last Chapter.
     const sieges = enemyParties.filter((ep) => ep.alive && ep.state === 'siege');
+    const showFinale = !sieges.length && !defeatOpen && allCapitalsOwned() && finale.started && !finale.done;
+    $alert.classList.toggle('finale', showFinale);
     if (sieges.length && !defeatOpen) {
       const minDays = Math.min(...sieges.map((ep) => ep.siegeDaysLeft));
       const parts = sieges.map((ep) => {
@@ -5001,6 +5022,11 @@ export function createCampaign(opts = {}) {
         return `${ep.name} besieges ${t ? t.name : 'a town'}`;
       });
       $alert.textContent = `${parts.join(' · ')} — ${minDays} ${minDays === 1 ? 'day' : 'days'} left`;
+      $alert.classList.remove('hidden');
+    } else if (showFinale) {
+      $alert.textContent = finaleReady()
+        ? 'The Last Chapter · the peace is kept · hold the coronation games at Grey City'
+        : `The Last Chapter · ${finale.peaceDays}/${FINALE_RULES.peaceDays} days of peace · a raid on a Grey village starts the count again`;
       $alert.classList.remove('hidden');
     } else {
       $alert.classList.add('hidden');
@@ -5131,6 +5157,15 @@ export function createCampaign(opts = {}) {
         html += `<div class="town-row"><button class="act-btn war" type="button" data-act="defend"${healthyTroops() < 1 ? ' disabled' : ''}>Defend the castle <em>Battle</em></button></div>`;
         const rideToAid = allyParties.filter((a) => a.alive && a.aidId === p.id);
         html += `<div class="town-note">${atGates.name} is at the gates with ${enemyTotal(atGates)} men. You, your party of ${healthyTroops()} and the garrison of ${garrisonTotal(p)} hold ${p.name}'s castle.${rideToAid.length ? ` Riding to aid: ${rideToAid.map((a) => `${a.name} (${enemyTotal(a)} men)`).join(', ')}.` : ''}</div>`;
+      }
+      // The Last Chapter: after all capitals are won, keep the peace, then hold the
+      // coronation games at Grey City.
+      if (p.id === 'grey-city' && finale.started && !finale.done && allCapitalsOwned()) {
+        if (finaleReady()) {
+          html += `<div class="town-note"><b>The Last Chapter.</b> The Grey has kept the peace for ${FINALE_RULES.peaceDays} days. Hold the coronation games at ${p.name}: five rounds in the fighting pit, then a feast in the great hall. The kings of the realm will come to pay you respect, and the champion is crowned before them all.</div>`;
+        } else {
+          html += `<div class="town-note"><b>The Last Chapter.</b> The Grey rules in peace: ${finale.peaceDays} of ${FINALE_RULES.peaceDays} days. If any Grey village is raided, the count starts again. When the peace is kept, the coronation games can be held here.</div>`;
+        }
       }
       // Recruit raw recruits. Train them at a training field to pick a branch.
       let row = '<div class="town-row"><span class="town-row-label">Recruit</span>';
@@ -5309,13 +5344,21 @@ export function createCampaign(opts = {}) {
         } else {
           html += `<div class="town-row"><button class="act-btn" type="button" data-act="tournament"${army.gold < TOURNAMENT_ENTRY ? ' disabled' : ''}>Hold a tournament <em>${TOURNAMENT_ENTRY} gold entry · ${TOURNAMENT_PRIZE} gold prize</em></button></div>`;
           if (p.capital) {
-            html += `<div class="town-row"><button class="act-btn" type="button" data-act="grand"${army.gold < GRAND_TOURNAMENT.cost || feast ? ' disabled' : ''}>Plan a grand tournament <em>${GRAND_TOURNAMENT.cost} gold · ${GRAND_TOURNAMENT.rounds} rounds · ${GRAND_TOURNAMENT.prize} gold prize · feast</em></button></div>`;
-            html += `<div class="town-note">A grand tournament at ${p.name}: messengers invite every kingdom. The kings, ladies and castle captains of kingdoms at peace with the Grey come to watch and to fight, and your own lords attend. Five rounds in the fighting pit, then a feast in the great hall where you can speak with every guest.${feast ? ' A feast is already under way.' : ''}</div>`;
+            const crownHere = p.id === 'grey-city' && allCapitalsOwned() && finaleReady();
+            if (crownHere) {
+              html += `<div class="town-row"><button class="act-btn" type="button" data-act="coronation"${feast ? ' disabled' : ''}>Hold the coronation games <em>${FINALE_RULES.rounds} rounds · ${FINALE_RULES.prize} gold prize · feast</em></button></div>`;
+              html += `<div class="town-note">The coronation games at ${p.name}: your lords and the kings, ladies and castle captains of every kingdom are invited to the stands and to the feast in the great hall. Five rounds in the fighting pit, no entry fee. The champion wins ${FINALE_RULES.prize} gold and is crowned before every king at the feast.${feast ? ' A feast is already under way.' : ''}</div>`;
+            } else {
+              html += `<div class="town-row"><button class="act-btn" type="button" data-act="grand"${army.gold < GRAND_TOURNAMENT.cost || feast ? ' disabled' : ''}>Plan a grand tournament <em>${GRAND_TOURNAMENT.cost} gold · ${GRAND_TOURNAMENT.rounds} rounds · ${GRAND_TOURNAMENT.prize} gold prize · feast</em></button></div>`;
+              html += `<div class="town-note">A grand tournament at ${p.name}: messengers invite every kingdom. The kings, ladies and castle captains of kingdoms at peace with the Grey come to watch and to fight, and your own lords attend. Five rounds in the fighting pit, then a feast in the great hall where you can speak with every guest.${feast ? ' A feast is already under way.' : ''}</div>`;
+            }
           }
         }
         // The feast after a grand tournament: speak with every guest, then end the feast.
         if (feast && feast.placeId === p.id) {
-          html += `<div class="town-note">The grand tournament is over and the feast is under way in the great hall of ${p.name}. Greet each guest to raise your favour with their homeland; a lady can be courted here too. End the feast when you are ready.</div>`;
+          html += feast.coronation
+            ? `<div class="town-note">The coronation games are over and the coronation feast is under way in the great hall of ${p.name}. Greet each guest, then end the feast to crown Owen Grayson before the kings of the realm.</div>`
+            : `<div class="town-note">The grand tournament is over and the feast is under way in the great hall of ${p.name}. Greet each guest to raise your favour with their homeland; a lady can be courted here too. End the feast when you are ready.</div>`;
           let frow = '<div class="town-row"><span class="town-row-label">Guests</span>';
           for (const gid of feast.guests) {
             if (deposedKing(gid)) continue;
@@ -5326,7 +5369,7 @@ export function createCampaign(opts = {}) {
           }
           frow += '</div>';
           html += frow;
-          html += '<div class="town-row"><button class="act-btn" type="button" data-act="feast-end">End the feast</button></div>';
+          html += `<div class="town-row"><button class="act-btn" type="button" data-act="feast-end">${feast.coronation ? 'End the feast and crown the king' : 'End the feast'}</button></div>`;
         }
       }
       // Any settlement you own, village or city, can be granted to one of your lords as a fief.
@@ -6101,6 +6144,13 @@ export function createCampaign(opts = {}) {
     if (chronicle.length > CHRONICLE_MAX_DAYS) chronicle.splice(0, chronicle.length - CHRONICLE_MAX_DAYS);
     if (!summaryOpen) summaryUnread += 1;
   }
+  // Add one line to today's record, or start one for today.
+  function addChronicleNote(text) {
+    if (!text) return;
+    const last = chronicle[chronicle.length - 1];
+    if (last && last.day === day) { last.items.push(text); return; }
+    addChronicleDay(day, [text]);
+  }
   function renderSummaryPanel() {
     if (!chronicle.length) {
       $summaryList.innerHTML = '<div class="party-inv-empty">Nothing recorded yet. Each new day writes its news here.</div>';
@@ -6313,12 +6363,43 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
+  // The win overlay has two faces: the end of the war ("The Grey Rule"), and the true
+  // ending after the coronation feast.
+  function showWin(mode) {
+    winMode = mode === 'crowned' ? 'crowned' : 'won';
+    if (!$winPanel) return;
+    if ($winEyebrow) $winEyebrow.textContent = winMode === 'crowned' ? 'The Last Chapter Is Won' : 'The War Is Won';
+    if ($winTitle) $winTitle.textContent = 'The Grey Rule';
+    if ($winText) {
+      $winText.textContent = winMode === 'crowned'
+        ? 'The kings of Atland, Azarath, Sahra, Sylvanor and Normark have come to Grey City and bowed before the raven banner. The games are over, the hall is warm, and every land from the eastern sea to the snowy south is at peace. Owen Grayson, King of the Grey.'
+        : `All five capitals fly the raven banner. The land is yours, Owen Grayson. But a crown is not kept by war alone. The Last Chapter: keep the peace in your lands for ${FINALE_RULES.peaceDays} days, with no Grey village raided. Then hold the coronation games at Grey City, and the kings of the realm will come to pay you respect.`;
+    }
+    if ($winBtn) $winBtn.textContent = winMode === 'crowned' ? 'Keep Riding' : 'Begin the Last Chapter';
+    winOpen = true;
+    $winPanel.classList.remove('hidden');
+    if (audio) audio.stopCampaignMusic();
+    sfxc('victory');
+  }
   function closeWin() {
     if (!winOpen) return false;
     winOpen = false;
     $winPanel.classList.add('hidden');
     sfxc('click');
     if (active && audio) audio.startCampaignMusic();
+    if (winMode === 'won' && allCapitalsOwned() && !finale.started) {
+      finale.started = true;
+      finale.peaceDays = 0;
+      finale.peaceBrokenDay = 0;
+      const msg = `The Last Chapter begins: keep the peace in the Grey's lands for ${FINALE_RULES.peaceDays} days, then hold the coronation games at Grey City.`;
+      showToast(msg);
+      pendingReport = msg;
+      lastReport = pendingReport;
+      addChronicleNote(msg);
+      save();
+    }
+    refreshPanels();
+    updateHud();
     return true;
   }
 
@@ -6636,6 +6717,7 @@ export function createCampaign(opts = {}) {
     }
     d.status = 'war';
     d.sinceDay = day;
+    resetFinalePeace();
     d.relation = clamp(d.relation - R.kingRaidLoss, R.minRelation, R.maxRelation);
     breakRivalAlliancesWith(faction);
     rouseFaction(faction);
@@ -6931,6 +7013,7 @@ export function createCampaign(opts = {}) {
     }
     d.status = 'war';
     d.sinceDay = day;
+    resetFinalePeace();
     d.relation = clamp(d.relation - (brokeAlliance ? 35 : 20) - (married && !wifeStays ? COURTSHIP_RULES.warBreakLoss : 0), R.minRelation, R.maxRelation);
     breakRivalAlliancesWith(faction);
     rouseFaction(faction);
@@ -7052,14 +7135,15 @@ export function createCampaign(opts = {}) {
   function talkGreetInfo(C) {
     if (!C || C.faction === PLAYER_FACTION) return { rival: false, gain: 0, done: false };
     const d = dip[C.faction];
-    if (!d || d.status === 'conquered') return { rival: false, gain: 0, done: false };
     const atFeast = talk.context === 'feast' && !!feast;
     const done = atFeast ? !!feast.greeted[talk.charId] : talkGreetDays[talk.charId] === day;
+    if (!d || d.status === 'conquered') return { rival: false, gain: 0, done };
     return { rival: true, gain: d.status === 'war' ? 1 : 2, done };
   }
   function talkNewsText(C) {
     const d = C.faction === PLAYER_FACTION ? null : dip[C.faction];
     if (!d) return '‘The realm is quiet, my king. The roads are safe and the markets busy.’';
+    if (d.status === 'conquered') return '‘Your roads are safe, King Owen. The realm is yours.’';
     if (d.status === 'war') return '‘My captains ride by night. You will hear from us soon enough.’';
     if (d.status === 'alliance') return `‘The Grey and ${teamNation(C.faction)} ride together. Long may it last.’`;
     return '‘Trade grows between our lands. That is worth more than a war.’';
@@ -7456,6 +7540,15 @@ export function createCampaign(opts = {}) {
       const F = FACTIONS[C.faction];
       if (talk.context === 'feast' && feast) feast.greeted[talk.charId] = true;
       else talkGreetDays[talk.charId] = day;
+      if (d.status === 'conquered') {
+        talk.text = talk.context === 'feast' && feast && feast.coronation
+          ? '‘You beat us fair and square, King Owen. I came to Grey City to kneel and to pay my respects. My crown is yours.’'
+          : '‘The Grey took my lands, and I am your guest. What would you ask of me?’';
+        talkMsg = '';
+        sfxc('good');
+        renderTalkPanel();
+        return true;
+      }
       const note = bumpRelation(C.faction, gi.gain);
       const line = C.role === 'king'
         ? (d.status === 'war' ? '‘Words are cheap, Owen Grayson. Show me deeds.’' : d.status === 'alliance' ? `‘The Grey and ${F.short} stand together. Let us drink to it.’` : '‘You are welcome at my table, King Owen. May the peace last.’')
@@ -8302,6 +8395,39 @@ export function createCampaign(opts = {}) {
   function allCapitalsOwned() {
     return places.filter((p) => p.capital).every((p) => p.owner === PLAYER_FACTION);
   }
+  // The Last Chapter. After "The Grey Rule" the player keeps the peace in the Grey's
+  // lands for FINALE_RULES.peaceDays days, then holds the coronation games at Grey City.
+  function resetFinale() {
+    finale.started = false;
+    finale.peaceDays = 0;
+    finale.peaceBrokenDay = 0;
+    finale.endedDay = 0;
+    finale.done = false;
+    winMode = 'won';
+  }
+  function finaleReady() {
+    return allCapitalsOwned() && finale.started && !finale.done && finale.peaceDays >= FINALE_RULES.peaceDays;
+  }
+  // War came, or a Grey village or town was raided: the count of peaceful days starts again.
+  function resetFinalePeace() {
+    if (!finale.started || finale.done) return;
+    finale.peaceDays = 0;
+    finale.peaceBrokenDay = day;
+  }
+  // One new day: if the Grey rules in peace, the count goes up toward the coronation.
+  function updateFinaleDay() {
+    if (!finale.started || finale.done || !allCapitalsOwned()) return '';
+    if (finale.peaceDays >= FINALE_RULES.peaceDays) return '';
+    if (finale.peaceBrokenDay === day) return 'The peace was broken today. The days of peace start again.';
+    const war = DIP_FACTIONS.some((f) => dip[f] && dip[f].status === 'war');
+    if (war) { finale.peaceDays = 0; return ''; }
+    finale.peaceDays += 1;
+    if (finale.peaceDays >= FINALE_RULES.peaceDays) {
+      sfxc('horn');
+      return `The Grey has kept the peace for ${FINALE_RULES.peaceDays} days! Ride to Grey City and hold the coronation games.`;
+    }
+    return `The Last Chapter: ${finale.peaceDays} of ${FINALE_RULES.peaceDays} days of peace in the Grey's lands.`;
+  }
 
   // Called by main.js when a raid, siege or field battle ends. Applies the outcome to the
   // campaign and returns the result card for the end screen: your losses, enemy losses,
@@ -8717,6 +8843,7 @@ export function createCampaign(opts = {}) {
             p.garrison = capitalGarrisonFor(newFaction);
             if (def) p.desc = def.desc;
             winShown = false;
+            resetFinale();
             if (ep) {
               ep.siegeDaysLeft = 0;
               ep.targetId = null;
@@ -8902,23 +9029,27 @@ export function createCampaign(opts = {}) {
       const round = clamp(Math.floor(fight.round || 1), 1, rounds);
       const place = p ? p.name : 'the town';
       const grand = !!fight.grand;
+      const coronation = !!fight.coronation;
       const foreign = !!(p && p.owner !== PLAYER_FACTION);
       const prize = fight.prize || (grand ? GRAND_TOURNAMENT.prize : TOURNAMENT_PRIZE);
-      // The feast follows the last round of a grand tournament, win or lose.
+      // The feast follows the last round of a grand tournament, win or lose. A coronation
+      // feast only follows a win: the games are called off if the king is knocked out.
       const startFeast = () => {
         const guests = (fight.guests && fight.guests.length ? fight.guests : grandGuests().accepted).slice();
-        feast = { placeId: fight.placeId, guests, greeted: {} };
+        feast = { placeId: fight.placeId, guests, greeted: {}, coronation };
       };
       const feastNote = () => {
         if (!grand || !feast) return '';
         const names = feast.guests.map((id) => (letterChar(id) || {}).name).filter(Boolean);
-        return ` The feast is under way in the great hall: ${names.join(', ')}. Stay in ${place} to speak with every guest.`;
+        return feast.coronation
+          ? ` The coronation feast is under way in the great hall: ${names.join(', ')}. Stay in ${place}, greet the kings, and end the feast to crown Owen Grayson.`
+          : ` The feast is under way in the great hall: ${names.join(', ')}. Stay in ${place} to speak with every guest.`;
       };
       if (result === 'victory') {
         if (round < rounds) {
           if (tournament && tournament.placeId === fight.placeId) tournament.round = round + 1;
           const xp = xpRow(15 + round * 10);
-          report = `You won round ${round} of ${rounds} of the ${grand ? 'grand ' : ''}tournament at ${place}! Next: round ${round + 1}.`;
+          report = `You won round ${round} of ${rounds} of the ${coronation ? 'coronation games' : grand ? 'grand tournament' : 'tournament'} at ${place}! Next: round ${round + 1}.`;
           rows.push({ label: 'Tournament', value: `Round ${round} of ${rounds} won` });
           rows.push(xp);
         } else {
@@ -8933,7 +9064,9 @@ export function createCampaign(opts = {}) {
             rows.push({ label: 'Prize', value: `${prize} gold` });
             rows.push({ label: 'Favour', value: `${p.factionDef.short}: +${RIVAL_EVENT_RULES.tournamentFavour}` });
           } else {
-            report = `You won the ${grand ? 'grand ' : ''}tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`;
+            report = coronation
+              ? `You won the coronation games at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`
+              : `You won the ${grand ? 'grand ' : ''}tournament at ${place}! You were the last fighter standing in the free-for-all and take the prize of ${prize} gold.${feastNote()}`;
             rows.push({ label: 'Tournament', value: `Champion of ${place}` });
             rows.push({ label: 'Prize', value: `${prize} gold` });
             if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
@@ -8946,12 +9079,17 @@ export function createCampaign(opts = {}) {
         if (p) atTown = p;
       } else {
         tournament = null;
-        if (grand) startFeast();
-        report = foreign
-          ? `You were knocked out in round ${round} of the tournament at ${place}. The entry fee is lost.`
-          : `You were knocked out in round ${round} of the ${grand ? 'grand ' : ''}tournament at ${place}. The entry fee is lost.${feastNote()}`;
-        rows.push({ label: 'Tournament', value: `Out in round ${round} of ${rounds}` });
-        if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
+        if (grand && !coronation) startFeast();
+        if (coronation) {
+          report = `You were knocked out in round ${round} of the coronation games at ${place}. The games are called off, but the peace holds. Ride back to ${place} and hold them again when you are ready.`;
+          rows.push({ label: 'Coronation games', value: `Called off in round ${round} of ${rounds}` });
+        } else {
+          report = foreign
+            ? `You were knocked out in round ${round} of the tournament at ${place}. The entry fee is lost.`
+            : `You were knocked out in round ${round} of the ${grand ? 'grand ' : ''}tournament at ${place}. The entry fee is lost.${feastNote()}`;
+          rows.push({ label: 'Tournament', value: `Out in round ${round} of ${rounds}` });
+          if (feast) rows.push({ label: 'Feast', value: `${feast.guests.length} guests in the great hall` });
+        }
         if (p) atTown = p;
       }
       lastReport = report;
@@ -9103,10 +9241,65 @@ export function createCampaign(opts = {}) {
     updateHud();
     return true;
   }
-  // End the feast after a grand tournament. The guests ride home.
+  // Who comes to the coronation games at Grey City: your own lords and captain, and the
+  // kings, ladies and castle captains of every kingdom, conquered or not.
+  function coronationGuests() {
+    const accepted = ['noah', 'amin', 'aldric'];
+    for (const f of DIP_FACTIONS) {
+      const C = COURTS[f] || {};
+      const kid = kingIdFor(f);
+      if (kid && LETTER_CHARACTERS[kid] && !accepted.includes(kid)) accepted.push(kid);
+      if (C.ladyId && LETTER_CHARACTERS[C.ladyId] && court[f] && court[f].status !== 'married' && !accepted.includes(C.ladyId)) accepted.push(C.ladyId);
+      for (const id of Object.keys(LETTER_CHARACTERS)) {
+        const G = LETTER_CHARACTERS[id];
+        if (G.role === 'keep' && G.faction === f && !accepted.includes(id)) accepted.push(id);
+      }
+    }
+    return { accepted, declined: [] };
+  }
+  // Hold the coronation games at Grey City: the last chapter of the campaign.
+  function doStartCoronation() {
+    const p = openPanelFor;
+    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || p.id !== 'grey-city') return false;
+    if (!allCapitalsOwned() || !finale.started || finale.done) return false;
+    if (!finaleReady()) {
+      townSay(`The Grey must keep the peace for ${FINALE_RULES.peaceDays} days first. ${finale.peaceDays} of ${FINALE_RULES.peaceDays} days so far.`);
+      return false;
+    }
+    if (tournament) {
+      const other = byId.get(tournament.placeId);
+      townSay(`A tournament is already under way at ${other ? other.name : 'another town'}.`);
+      return false;
+    }
+    if (feast) { townSay('A feast is already under way. End it before you plan another tournament.'); return false; }
+    const g = coronationGuests();
+    tournament = { placeId: p.id, round: 1, grand: true, coronation: true, rounds: FINALE_RULES.rounds, prize: FINALE_RULES.prize, guests: g.accepted };
+    const names = g.accepted.map((id) => (letterChar(id) || {}).name).filter(Boolean);
+    townSay(`The coronation games are called at ${p.name}! Messengers ride to every kingdom. Guests: ${names.join(', ')}. Five rounds in the fighting pit, then the coronation feast in the great hall. The champion wins ${FINALE_RULES.prize} gold and is crowned before every king.`);
+    sfxc('horn');
+    save();
+    renderTownPanel();
+    updateHud();
+    return true;
+  }
+  // The true ending: the coronation feast is over and the kings of the realm have paid respect.
+  function triggerFinaleEnding() {
+    if (!allCapitalsOwned() || finale.done) return false;
+    finale.done = true;
+    finale.endedDay = day;
+    winShown = true;
+    addChronicleNote('The coronation feast ends. The kings of the realm bow to Owen Grayson, King of the Grey. The realm is at peace.');
+    updateHud();
+    showWin('crowned');
+    save();
+    return true;
+  }
+  // End the feast after a grand tournament. The guests ride home. After a coronation feast
+  // the true ending plays.
   function doEndFeast() {
     const p = openPanelFor;
     if (!feast || !p || feast.placeId !== p.id) return false;
+    const wasCoronation = !!feast.coronation;
     feast = null;
     if (talk.open) closeTalk();
     townSay('The feast ends and the guests ride home.');
@@ -9114,6 +9307,7 @@ export function createCampaign(opts = {}) {
     save();
     renderTownPanel();
     updateHud();
+    if (wasCoronation) triggerFinaleEnding();
     return true;
   }
   function doTournamentFight() {
@@ -9124,6 +9318,7 @@ export function createCampaign(opts = {}) {
       type: 'tournament', placeId: p.id, placeName: p.name, round: tournament.round,
       rounds: tournament.rounds || TOURNAMENT_ROUNDS, foeFaction: tournament.foreign || 'atland',
       prize: tournament.prize || TOURNAMENT_PRIZE, grand,
+      coronation: !!tournament.coronation,
       guests: grand && tournament.guests ? [...tournament.guests] : [],
     };
     sfxc('horn');
@@ -9615,6 +9810,9 @@ export function createCampaign(opts = {}) {
     if (smallEvent) parts.push(smallEvent.text);
     const siegeMsg = resolveSieges();
     if (siegeMsg) parts.push(siegeMsg);
+    // 8. The Last Chapter: a day of peace in the Grey's lands counts toward the coronation.
+    const finNote = updateFinaleDay();
+    if (finNote) parts.push(finNote);
     sfxc('bell');
     const updates = parts.slice(1).filter(Boolean);
     addChronicleDay(day, updates);
@@ -10066,6 +10264,7 @@ export function createCampaign(opts = {}) {
     else if (act === 'tournament-fight') doTournamentFight();
     else if (act === 'rival-tournament') doEnterRivalTournament();
     else if (act === 'grand') doStartGrandTournament();
+    else if (act === 'coronation') doStartCoronation();
     else if (act === 'feast-end') doEndFeast();
     else if (act === 'talk') openTalk(btn.dataset.char, btn.dataset.ctx || 'court');
     else if (act === 'grant-village') doGrantVillage(openPanelFor.id, btn.dataset.lord);
@@ -10141,12 +10340,14 @@ export function createCampaign(opts = {}) {
     $labels.style.display = defeatOpen ? 'none' : '';
     if (defeatOpen) {
       $defeatPanel.classList.remove('hidden');
-    } else if (allCapitalsOwned() && !winShown) {
-      winShown = true;
-      winOpen = true;
-      $winPanel.classList.remove('hidden');
-      if (audio) audio.stopCampaignMusic();
-      sfxc('victory');
+    } else if (allCapitalsOwned() && (!finale.started || (finale.done && !winShown))) {
+      if (!finale.started) {
+        winShown = false;
+        showWin('won');
+      } else {
+        winShown = true;
+        showWin('crowned');
+      }
     }
     updateWarbandVisibility();
     updateHud();
@@ -10301,9 +10502,11 @@ export function createCampaign(opts = {}) {
       summaryUnread,
       summary: chronicle.map((d) => ({ day: d.day, items: [...d.items] })),
       winOpen,
+      winMode,
       defeatOpen,
       defeatBy,
       warWon: allCapitalsOwned(),
+      finale: { ...finale, goal: FINALE_RULES.peaceDays, ready: finaleReady() },
       lastReport,
       alert: $alert.classList.contains('hidden') ? '' : $alert.textContent,
       hasSave: hasSave(),
@@ -10367,7 +10570,7 @@ export function createCampaign(opts = {}) {
       tournament: tournament
         ? { ...tournament, rounds: tournament.rounds || TOURNAMENT_ROUNDS, prize: tournament.prize || TOURNAMENT_PRIZE, guests: tournament.guests ? [...tournament.guests] : [] }
         : null,
-      feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted } } : null,
+      feast: feast ? { placeId: feast.placeId, guests: [...feast.guests], greeted: { ...feast.greeted }, coronation: !!feast.coronation } : null,
       rivalEvents: Object.fromEntries(DIP_FACTIONS.map((f) => [f, rivalEvents[f] ? { ...rivalEvents[f], guests: [...rivalEvents[f].guests] } : null])),
       caravans: caravans.map((c) => ({
         id: c.id, name: c.name, faction: c.faction, x: +c.x.toFixed(2), z: +c.z.toFixed(2), alive: c.alive,
@@ -10586,6 +10789,7 @@ export function createCampaign(opts = {}) {
     startTournament: doStartTournament,
     tournamentFight: doTournamentFight,
     startGrandTournament: doStartGrandTournament,
+    startCoronation: doStartCoronation,
     endFeast: doEndFeast,
     grandGuests,
     openTalk,
@@ -10623,7 +10827,7 @@ export function createCampaign(opts = {}) {
         d.status = patch.status;
         d.sinceDay = day;
         if (patch.status === 'peace' || patch.status === 'alliance') calmFactionParties(faction);
-        if (patch.status === 'war') rouseFaction(faction);
+        if (patch.status === 'war') { rouseFaction(faction); resetFinalePeace(); }
       }
       if (typeof patch.relation === 'number') d.relation = clamp(patch.relation, DIPLOMACY_RULES.minRelation, DIPLOMACY_RULES.maxRelation);
       if (typeof patch.gold === 'number') army.gold = Math.max(0, Math.floor(patch.gold));
@@ -10779,6 +10983,41 @@ export function createCampaign(opts = {}) {
       ep.z = t.z - 0.6;
       syncEnemyVisual(ep);
       return true;
+    },
+    // Test helpers: read or set the Last Chapter, and take every capital at once.
+    finale: () => ({ ...finale, goal: FINALE_RULES.peaceDays, ready: finaleReady() }),
+    setFinale: (patch) => {
+      if (!patch) return null;
+      if (typeof patch.started === 'boolean') finale.started = patch.started;
+      if (typeof patch.done === 'boolean') finale.done = patch.done;
+      if (typeof patch.peaceDays === 'number') finale.peaceDays = Math.max(0, Math.floor(patch.peaceDays));
+      if (patch.peaceBrokenDay === null) finale.peaceBrokenDay = 0;
+      if (patch.winShown === false) winShown = false;
+      refreshPanels();
+      updateHud();
+      save();
+      return { ...finale, goal: FINALE_RULES.peaceDays, ready: finaleReady() };
+    },
+    conquerAll: () => {
+      for (const p of places) {
+        if (!p.capital || p.owner === PLAYER_FACTION) continue;
+        const f = p.faction;
+        claimKingdom(f, PLAYER_FACTION);
+        breakKingdom(f);
+        setOwner(p, PLAYER_FACTION);
+        clearTownWork(p);
+        p.captured = true;
+        p.raidedDay = 0;
+        p.lord = null;
+        p.garrison = defaultGarrison(p);
+        rollOffers(p);
+      }
+      winShown = false;
+      resetFinale();
+      refreshPanels();
+      updateLabelStates();
+      save();
+      return { warWon: allCapitalsOwned(), finale: { ...finale } };
     },
     save,
     hasSave,

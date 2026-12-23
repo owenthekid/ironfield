@@ -2712,7 +2712,9 @@ function showEnd() {
       const last = tourney.round >= (tourney.rounds || 3);
       eyebrow = last ? 'Tournament champion' : `Round ${tourney.round} won`;
       text = last
-        ? `You were the last fighter standing in the free-for-all at ${tourney.placeName || 'the town'} and take the prize of ${tourney.prize || 0} gold.`
+        ? (tourney.coronation
+          ? `You were the last fighter standing in the free-for-all at ${tourney.placeName || 'the town'}. You are champion of the coronation games and take the prize of ${tourney.prize || 0} gold. The coronation feast follows in the great hall.`
+          : `You were the last fighter standing in the free-for-all at ${tourney.placeName || 'the town'} and take the prize of ${tourney.prize || 0} gold.`)
         : `You won round ${tourney.round} in the pit at ${tourney.placeName || 'the town'}. Go back to town for the next round.`;
     } else if (siege) {
       eyebrow = defend ? 'The castle holds' : 'The castle is taken';
@@ -2738,9 +2740,11 @@ function showEnd() {
     if (tourney) {
       const last = tourney.round >= (tourney.rounds || 3);
       eyebrow = last ? 'Beaten in the free-for-all' : 'Knocked out';
-      text = last
-        ? `You were beaten in the free-for-all at ${tourney.placeName || 'the town'}. Another fighter is champion. The entry fee is lost.`
-        : `You were knocked out in round ${tourney.round} of the tournament at ${tourney.placeName || 'the town'}. The entry fee is lost.`;
+      text = tourney.coronation
+        ? `You were knocked out in round ${tourney.round} of the coronation games at ${tourney.placeName || 'the town'}. The games are called off, but the peace holds.`
+        : last
+          ? `You were beaten in the free-for-all at ${tourney.placeName || 'the town'}. Another fighter is champion. The entry fee is lost.`
+          : `You were knocked out in round ${tourney.round} of the tournament at ${tourney.placeName || 'the town'}. The entry fee is lost.`;
     } else if (siege) {
       eyebrow = defend ? 'The castle is lost' : 'Your men carried you off';
       text = defend
@@ -2755,9 +2759,11 @@ function showEnd() {
     if (tourney) {
       const last = tourney.round >= (tourney.rounds || 3);
       eyebrow = last ? 'Beaten in the free-for-all' : 'Knocked out';
-      text = last
-        ? `You were beaten in the free-for-all at ${tourney.placeName || 'the town'}. Another fighter is champion. The entry fee is lost.`
-        : `You were knocked out in round ${tourney.round} of the tournament at ${tourney.placeName || 'the town'}. The entry fee is lost.`;
+      text = tourney.coronation
+        ? `You were knocked out in round ${tourney.round} of the coronation games at ${tourney.placeName || 'the town'}. The games are called off, but the peace holds.`
+        : last
+          ? `You were beaten in the free-for-all at ${tourney.placeName || 'the town'}. Another fighter is champion. The entry fee is lost.`
+          : `You were knocked out in round ${tourney.round} of the tournament at ${tourney.placeName || 'the town'}. The entry fee is lost.`;
     } else if (siege) {
       eyebrow = defend ? 'The castle is lost' : 'The walls hold';
       text = defend
@@ -3983,6 +3989,18 @@ window.__ironfield = {
   },
   campaignStartGrand() {
     return campaign ? campaign.startGrandTournament() : false;
+  },
+  campaignStartCoronation() {
+    return campaign ? campaign.startCoronation() : false;
+  },
+  campaignConquerAll() {
+    return campaign ? campaign.conquerAll() : null;
+  },
+  campaignSetFinale(patch) {
+    return campaign ? campaign.setFinale(patch) : null;
+  },
+  get campaignFinale() {
+    return campaign ? campaign.finale() : null;
   },
   campaignEndFeast() {
     return campaign ? campaign.endFeast() : false;
