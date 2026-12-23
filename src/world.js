@@ -134,20 +134,37 @@ function skyTexture() {
   return tex;
 }
 
+// Battle light by time of day and by weather. A campaign battle takes the light and the
+// weather of the field where it is fought. Clear midday is the old bright arena look.
+const PHASE_LIGHT = {
+  Dawn: { hemi: 1.1, sun: 1.5, sunColor: 0xffc99a, sky: 0xffd5bd, fog: 0xd6b8a4 },
+  Morning: { hemi: 1.38, sun: 2.3, sunColor: 0xfff0d2, sky: 0xfff6ea, fog: 0xd9cdb2 },
+  Midday: { hemi: 1.45, sun: 2.5, sunColor: 0xfff0d2, sky: 0xffffff, fog: 0xd9cdb2 },
+  Afternoon: { hemi: 1.35, sun: 2.2, sunColor: 0xffe4bc, sky: 0xfff0dc, fog: 0xd9c6a6 },
+  Dusk: { hemi: 0.95, sun: 1.3, sunColor: 0xffb377, sky: 0xe8a888, fog: 0xc29478 },
+  Night: { hemi: 0.5, sun: 0.5, sunColor: 0x9db6ef, sky: 0x2f4270, fog: 0x1d2942 },
+};
+const WEATHER_LIGHT = {
+  clear: { hemi: 1, sun: 1, sky: 0xffffff, fog: 0xffffff, near: 115, far: 470 },
+  rain: { hemi: 0.82, sun: 0.68, sky: 0x8e9aa6, fog: 0x8c98a2, near: 55, far: 300 },
+  snow: { hemi: 0.95, sun: 0.75, sky: 0xe8eef2, fog: 0xdfe6ec, near: 50, far: 280 },
+  sandstorm: { hemi: 0.85, sun: 0.62, sky: 0xdca862, fog: 0xcb9c60, near: 22, far: 150 },
+};
+const FX_COUNT = 640;
+
 export function createWorld(scene) {
   const rand = makeRng(1337);
   const horizon = new THREE.Color(0xd9cdb2);
   scene.fog = new THREE.Fog(horizon, 115, 470);
 
-  // Sky dome
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(750, 24, 16),
-    new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
-  );
+  // Sky dome. Its material color is tinted by the time of day and the weather.
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(750, 24, 16), skyMat);
   scene.add(sky);
 
   // Lights
-  scene.add(new THREE.HemisphereLight(0xdce9ff, 0x7d6a45, 1.45));
+  const hemi = new THREE.HemisphereLight(0xdce9ff, 0x7d6a45, 1.45);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.5);
   sun.position.set(-70, 95, 45);
   scene.add(sun);
@@ -359,13 +376,97 @@ export function createWorld(scene) {
   placeClouds(0);
   scene.add(clouds);
 
+  // ----- Weather: rain, snow or sand over the battlefield -----
+  const fxMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+  const fx = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), fxMat, FX_COUNT);
+  fx.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  fx.frustumCulled = false;
+  fx.visible = false;
+  scene.add(fx);
+  const fxSeeds = [];
+  {
+    const fxRand = makeRng(9182);
+    for (let i = 0; i < FX_COUNT; i += 1) {
+      fxSeeds.push({ x: (fxRand() - 0.5) * 2, y: fxRand(), z: (fxRand() - 0.5) * 2, s: 0.6 + fxRand() * 0.8, p: fxRand() * 6.283 });
+    }
+  }
+  const fxDummy = new THREE.Object3D();
+  let fxWeather = 'clear';
+  const wrapFrac = (v) => (((v + 1) % 2) + 2) % 2 - 1;
+
+  // Set the light and weather for the next battle: { weather, phase }.
+  function setConditions(next) {
+    const w = next && WEATHER_LIGHT[next.weather] ? next.weather : 'clear';
+    const p = next && PHASE_LIGHT[next.phase] ? next.phase : 'Midday';
+    const ph = PHASE_LIGHT[p];
+    const wx = WEATHER_LIGHT[w];
+    hemi.intensity = ph.hemi * wx.hemi;
+    sun.intensity = ph.sun * wx.sun;
+    sun.color.setHex(ph.sunColor);
+    const skyTint = new THREE.Color(ph.sky).multiply(new THREE.Color(wx.sky));
+    skyMat.color.copy(skyTint);
+    if (scene.fog) {
+      scene.fog.color.setHex(ph.fog).multiply(new THREE.Color(wx.fog));
+      scene.fog.near = wx.near * (p === 'Night' ? 0.8 : 1);
+      scene.fog.far = wx.far * (p === 'Night' ? 0.85 : 1);
+    }
+    cloudMat.color.copy(skyTint).lerp(new THREE.Color(0xffffff), 0.3);
+    cloudMat.opacity = w === 'sandstorm' ? 0.35 : w === 'clear' ? 0.82 : 0.92;
+    if (fxWeather !== w) {
+      fxWeather = w;
+      if (w === 'rain') { fxMat.color.setHex(0xbcd2ea); fxMat.opacity = 0.5; fx.visible = true; }
+      else if (w === 'snow') { fxMat.color.setHex(0xffffff); fxMat.opacity = 0.88; fx.visible = true; }
+      else if (w === 'sandstorm') { fxMat.color.setHex(0xdcb374); fxMat.opacity = 0.45; fx.visible = true; }
+      else { fx.visible = false; }
+    }
+  }
+
+  // Move the weather around the player on the field.
+  function updateFx(dt, time, focus) {
+    if (!fx.visible) return;
+    const cx = focus ? focus.x : 0;
+    const cz = focus ? focus.z : 0;
+    const BOX = 32;
+    const TOP = 26;
+    for (let i = 0; i < FX_COUNT; i += 1) {
+      const s = fxSeeds[i];
+      if (fxWeather === 'rain') {
+        s.y -= ((22 + s.s * 8) / TOP) * dt;
+        s.x = wrapFrac(s.x + (2.2 / BOX) * dt);
+        if (s.y < 0) s.y += 1;
+        fxDummy.position.set(cx + s.x * BOX, s.y * TOP, cz + s.z * BOX);
+        fxDummy.rotation.set(0, 0, 0.13);
+        fxDummy.scale.set(0.04, 1.5 + s.s * 0.7, 0.04);
+      } else if (fxWeather === 'snow') {
+        s.y -= ((2.6 + s.s * 1.6) / TOP) * dt;
+        s.x = wrapFrac(s.x + Math.sin(time * 1.1 + s.p) * (0.7 / BOX) * dt);
+        if (s.y < 0) s.y += 1;
+        fxDummy.position.set(cx + s.x * BOX, s.y * TOP, cz + s.z * BOX);
+        fxDummy.rotation.set(s.p, s.p * 2, time * 0.4 + s.p);
+        fxDummy.scale.setScalar(0.08 + s.s * 0.06);
+      } else {
+        // Sandstorm: low dust streaks blown across the field.
+        s.x = wrapFrac(s.x + ((15 + s.s * 9) / BOX) * dt);
+        const y = 0.4 + s.y * 7 + Math.sin(time * 2 + s.p) * 0.4;
+        fxDummy.position.set(cx + s.x * BOX, y, cz + s.z * BOX);
+        fxDummy.rotation.set(0, s.p, 0);
+        fxDummy.scale.set(0.35 + s.s * 0.45, 0.05, 0.12 + s.s * 0.08);
+      }
+      fxDummy.updateMatrix();
+      fx.setMatrixAt(i, fxDummy.matrix);
+    }
+    fx.instanceMatrix.needsUpdate = true;
+  }
+
   return {
-    update(dt, time) {
+    setConditions,
+    update(dt, time, focus) {
       for (const cloth of cloths) {
         cloth.rotation.y = 0.5 + Math.sin(time * 1.7 + cloth.userData.phase) * 0.22;
         cloth.position.x = cloth.userData.baseX + Math.sin(time * 2.3 + cloth.userData.phase) * 0.04;
       }
       placeClouds(time);
+      updateFx(dt, time, focus);
     },
   };
 }

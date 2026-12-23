@@ -6,7 +6,7 @@ import { makeMounted, makeFoot, disposeModel, HORSE_PALETTES } from './models.js
 import { Unit, STATS, ARENA_RADIUS, clamp } from './unit.js';
 import { createCampaign } from './campaign.js';
 import { buildCastle, buildTerrain, CASTLE_GATE_HP, CASTLE_LAYOUT } from './castle.js';
-import { FACTIONS, PLAYER_FACTION } from './campaignData.js';
+import { FACTIONS, PLAYER_FACTION, WEATHER_RULES } from './campaignData.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -54,6 +54,8 @@ let state = 'menu'; // 'menu' | 'campaign' | 'playing' | 'paused' | 'over'
 let campaign = null;
 let battleMode = 'arena'; // 'arena' | 'campaign'
 let campaignFight = null;
+// Weather and time of day for the coming battle, taken from the campaign map.
+let battleConditions = { weather: 'clear', phase: 'Midday' };
 let gameTime = 0;
 let globalTime = 0;
 let units = [];
@@ -2793,7 +2795,13 @@ function showEnd() {
   $('end-kills').textContent = String(kills);
   $('end-time').textContent = formatTime(gameTime);
   $('end-allies').textContent = String(units.filter((u) => u.alive && u.team === 'blue').length);
-  if (summary) fillReport(summary.rows);
+  if (summary) {
+    const rows = summary.rows ? [...summary.rows] : [];
+    if (inCampaign && (battleConditions.weather !== 'clear' || battleConditions.phase !== 'Midday')) {
+      rows.push({ label: 'Conditions', value: conditionsLabel(battleConditions) });
+    }
+    fillReport(rows);
+  }
   $('end').classList.remove('hidden');
   $('hud').classList.add('hidden');
 }
@@ -3017,12 +3025,30 @@ function newBattle(autoStart) {
     $('hud').classList.add('hidden');
     $('menu').classList.remove('hidden');
   }
+  const weatherEl = $('battle-weather');
+  if (weatherEl) weatherEl.textContent = battleMode === 'campaign' ? conditionsLabel(battleConditions) : '';
+}
+
+const CLEAR_NOON = { weather: 'clear', phase: 'Midday' };
+// Short label for the battle HUD and the result card, such as "Dusk · Rain".
+function conditionsLabel(c) {
+  const w = WEATHER_RULES[c.weather] || WEATHER_RULES.clear;
+  return `${c.phase} · ${w.name}`;
+}
+// Apply the weather and light of the campaign map to the battle scene.
+function setBattleConditions(next) {
+  battleConditions = {
+    weather: next && WEATHER_RULES[next.weather] ? next.weather : 'clear',
+    phase: next && next.phase ? next.phase : 'Midday',
+  };
+  world.setConditions(battleConditions);
 }
 
 function startBattle() {
   battleMode = 'arena';
   campaignFight = null;
   foeName = foeShort(ARENA_FOE);
+  setBattleConditions(CLEAR_NOON);
   sfx.unlock();
   // On a touch screen held upright, turn the game sideways so the player can hold the phone sideways.
   if (touchMode && window.innerHeight > window.innerWidth) forceLandscape = true;
@@ -3043,9 +3069,10 @@ function startCampaignBattle(fight) {
   if (touchMode && window.innerHeight > window.innerWidth) forceLandscape = true;
   tryLandscapeLock();
   document.body.classList.remove('campaign-mode');
+  const setup = campaign ? campaign.getBattleSetup(fight) : null;
+  setBattleConditions(setup && setup.conditions ? setup.conditions : CLEAR_NOON);
   newBattle(true);
   handleResize();
-  const setup = campaign ? campaign.getBattleSetup(fight) : null;
   const allyCount = setup ? setup.allies.foot + setup.allies.archer + setup.allies.rider : 30;
   const foeCount = setup ? setup.enemies.foot + setup.enemies.archer + setup.enemies.rider : 30;
   const tourneyLast = fight.type === 'tournament' && fight.round >= (fight.rounds || 3);
@@ -3071,10 +3098,14 @@ function startCampaignBattle(fight) {
   }
   const waiting = reserveTotal(blueReserve) + reserveTotal(redReserve);
   if (waiting > 0) pushFeed(`Reserves: ${OWN_NAME} ${reserveTotal(blueReserve)} · ${foeName} ${reserveTotal(redReserve)}`, 'warn');
+  if (battleConditions.weather !== 'clear' || battleConditions.phase !== 'Midday') {
+    pushFeed(`${conditionsLabel(battleConditions)} over the field`, 'warn');
+  }
 }
 
 // Back to the map after the result card. The battle was already settled in showEnd().
 function returnToCampaignAfterBattle() {
+  setBattleConditions(CLEAR_NOON);
   battleMode = 'arena';
   campaignFight = null;
   foeName = foeShort(ARENA_FOE);
@@ -3098,6 +3129,7 @@ function returnToCampaignAfterBattle() {
 function enterCampaign() {
   if (!campaign) return;
   sfx.unlock();
+  setBattleConditions(CLEAR_NOON);
   clearCastle();
   if (touchMode && window.innerHeight > window.innerWidth) forceLandscape = true;
   tryLandscapeLock();
@@ -3117,6 +3149,7 @@ function enterCampaign() {
 function exitCampaign() {
   if (state !== 'campaign') return;
   if (campaign) campaign.exit();
+  setBattleConditions(CLEAR_NOON);
   document.body.classList.remove('campaign-mode');
   state = 'menu';
   $('menu').classList.remove('hidden');
@@ -3221,7 +3254,7 @@ function frame(now) {
     for (const u of units) u.updateVisual(dt);
     updateCamera(dt);
   }
-  world.update(state === 'paused' ? 0 : dt, globalTime);
+  world.update(state === 'paused' ? 0 : dt, globalTime, player ? player.pos : null);
   renderer.render(scene, camera);
 }
 
@@ -3801,6 +3834,9 @@ window.__ironfield = {
   get battleMode() {
     return { mode: battleMode, fight: campaignFight, foe: foeName, result: endResult, pending: endPending, timer: endTimer };
   },
+  get battleConditions() {
+    return { ...battleConditions, label: conditionsLabel(battleConditions) };
+  },
   get siege() {
     if (!siegeInfo || !castle) return null;
     return {
@@ -4001,6 +4037,12 @@ window.__ironfield = {
   },
   get campaignFinale() {
     return campaign ? campaign.finale() : null;
+  },
+  campaignSetWeather(kind) {
+    return campaign ? campaign.setWeather(kind) : null;
+  },
+  campaignSetTimeOfDay(t) {
+    return campaign ? campaign.setTimeOfDay(t) : null;
   },
   campaignEndFeast() {
     return campaign ? campaign.endFeast() : false;

@@ -13,6 +13,7 @@ import {
   SIEGE_METHODS, FIEF_RULES, LETTER_CHARACTERS, LETTER_RULES,
   MAP_SPREAD, RECRUIT, TROOP_BRANCHES, TRAINING_RULES,
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, FINALE_RULES, LADY_TALK,
+  WEATHER_RULES, WEATHER_BY_LAND, WEATHER_CHANGE_CHANCE, PHASE_SIGHT,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
   COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
   OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES,
@@ -165,6 +166,23 @@ function phaseName(t) {
   for (const [end, name] of PHASES) if (t < end) return name;
   return 'Night';
 }
+
+// Light and sky tint on the campaign map by time of day and by weather. Clear midday keeps
+// the old bright look; night is dark blue; storms gray the sky, fog and light.
+const MAP_LIGHT = {
+  Dawn: { hemi: 1.0, sun: 1.5, sunColor: 0xffc79a, sky: 0xffd8c4, fog: 0xd8bba6, fogMul: [0.92, 0.95] },
+  Morning: { hemi: 1.35, sun: 2.2, sunColor: 0xfff0d2, sky: 0xfffaf2, fog: 0xd9cdb2, fogMul: [1, 1] },
+  Midday: { hemi: 1.48, sun: 2.5, sunColor: 0xfff0d2, sky: 0xffffff, fog: 0xd9cdb2, fogMul: [1, 1] },
+  Afternoon: { hemi: 1.36, sun: 2.2, sunColor: 0xffe2b8, sky: 0xfff1dc, fog: 0xd9c7a8, fogMul: [1, 1] },
+  Dusk: { hemi: 0.95, sun: 1.35, sunColor: 0xffb077, sky: 0xe9aa8a, fog: 0xc79a7e, fogMul: [0.95, 0.97] },
+  Night: { hemi: 0.42, sun: 0.4, sunColor: 0x9db6ef, sky: 0x33477a, fog: 0x1e2a46, fogMul: [0.88, 0.92] },
+};
+const MAP_WEATHER = {
+  clear: { hemi: 1, sun: 1, sky: 0xffffff, fog: 0xffffff, fogMul: [1, 1] },
+  rain: { hemi: 0.82, sun: 0.72, sky: 0x8f9ba7, fog: 0x8f9aa4, fogMul: [0.92, 0.95] },
+  snow: { hemi: 0.95, sun: 0.8, sky: 0xeaf0f5, fog: 0xe4eaf0, fogMul: [0.9, 0.93] },
+  sandstorm: { hemi: 0.88, sun: 0.72, sky: 0xdba964, fog: 0xd2a463, fogMul: [0.7, 0.82] },
+};
 
 function skyTexture() {
   const c = document.createElement('canvas');
@@ -475,15 +493,37 @@ export function createCampaign(opts = {}) {
   const byId = new Map(places.map((p) => [p.id, p]));
 
   // ---------- Sky and light
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(4300 * S, 24, 16),
-    new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
-  );
+  // The sky color, fog and lights change with the time of day and the weather.
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(4300 * S, 24, 16), skyMat);
   scene.add(sky);
-  scene.add(new THREE.HemisphereLight(0xdce9ff, 0x7d6a45, 1.35));
+  const hemi = new THREE.HemisphereLight(0xdce9ff, 0x7d6a45, 1.35);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.2);
   sun.position.set(-420, 500, 300);
   scene.add(sun);
+
+  // ---------- Weather effects
+  // Rain, snow or sand drifting over the land in view: one instanced mesh reused for all.
+  const WEATHER_FX_MAX = 640;
+  const weatherFxMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
+  const weatherFx = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), weatherFxMat, WEATHER_FX_MAX);
+  weatherFx.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  weatherFx.frustumCulled = false;
+  weatherFx.visible = false;
+  scene.add(weatherFx);
+  const weatherSeeds = [];
+  {
+    const r = makeRng(7711);
+    for (let i = 0; i < WEATHER_FX_MAX; i += 1) {
+      weatherSeeds.push({ x: (r() - 0.5) * 2, y: r(), z: (r() - 0.5) * 2, s: 0.5 + r(), p: r() * TAU });
+    }
+  }
+  const weatherDummy = new THREE.Object3D();
+  const weatherColor = new THREE.Color();
+  let lastWeatherLook = '';
+  let fogBaseNear = 1500 * S;
+  let fogBaseFar = 3400 * S;
 
   // ---------- Ground
   // Draw order for the flat map layers: base ground, then painted ground, then roads.
@@ -1454,6 +1494,8 @@ export function createCampaign(opts = {}) {
   // The Last Chapter after the war is won: rule in peace for FINALE_RULES.peaceDays days,
   // then hold the coronation games at Grey City.
   const finale = { started: false, peaceDays: 0, peaceBrokenDay: 0, endedDay: 0, done: false };
+  // Weather where the party rides: 'clear', 'rain', 'snow' or 'sandstorm'.
+  const weather = { kind: 'clear', region: 'green' };
   let defeatOpen = false;
   let defeatBy = '';
   let encounterCooldown = 0;
@@ -1806,9 +1848,64 @@ export function createCampaign(opts = {}) {
   function lootGold(base) {
     return Math.round(base * (1 + 0.1 * skillRank('scavenger')));
   }
-  // Map travel speed with the Pathfinder skill.
+  // Which land a point lies in: 'desert', 'snow', 'forest' or 'green'.
+  function landOf(x, z) {
+    if (inDesert(x, z)) return 'desert';
+    if (inSnow(x, z)) return 'snow';
+    if (onIsland(x, z)) return 'forest';
+    return 'green';
+  }
+  function rollWeatherKind(land) {
+    const table = WEATHER_BY_LAND[land] || WEATHER_BY_LAND.green;
+    let r = Math.random();
+    for (const [kind, chance] of table) {
+      if (r < chance) return kind;
+      r -= chance;
+    }
+    return 'clear';
+  }
+  function weatherRule() {
+    return WEATHER_RULES[weather.kind] || WEATHER_RULES.clear;
+  }
+  // How far the party can spot: storms, night, dawn and dusk all cut the view.
+  function weatherSightMul() {
+    return weatherRule().sightMul * (PHASE_SIGHT[phaseName(dayTime)] || 1);
+  }
+  function weatherInfo() {
+    const rule = weatherRule();
+    return {
+      kind: weather.kind,
+      name: rule.name,
+      region: weather.region,
+      sightMul: +weatherSightMul().toFixed(2),
+      speedMul: +rule.speedMul.toFixed(2),
+      sightRange: +(ENEMY_SIGHT_RANGE * weatherSightMul()).toFixed(1),
+      travelSpeed: +travelSpeed().toFixed(2),
+    };
+  }
+  // When the party rides into another land, the weather there takes over.
+  function ensureWeatherRegion() {
+    const land = landOf(party.x, party.z);
+    if (weather.region === land) return false;
+    weather.region = land;
+    const kind = rollWeatherKind(land);
+    const changed = kind !== weather.kind;
+    weather.kind = kind;
+    return changed;
+  }
+  // A new day: the sky may turn over the land where the party rides.
+  function updateWeatherDay() {
+    const land = landOf(party.x, party.z);
+    weather.region = land;
+    if (Math.random() >= WEATHER_CHANGE_CHANCE) return '';
+    const kind = rollWeatherKind(land);
+    if (kind === weather.kind) return '';
+    weather.kind = kind;
+    return weatherRule().line;
+  }
+  // Map travel speed with the Pathfinder skill. Rain, snow and sand slow the party.
   function travelSpeed() {
-    return PARTY.speed * (1 + 0.06 * skillRank('pathfinder'));
+    return PARTY.speed * (1 + 0.06 * skillRank('pathfinder')) * weatherRule().speedMul;
   }
   // Add experience. Returns how many levels were gained.
   function addXp(n) {
@@ -2328,17 +2425,18 @@ export function createCampaign(opts = {}) {
     return { x: home.x + dx, z: home.z + dz };
   }
   // Fog of war: an enemy warband is seen near your own party, your own lords, or your
-  // own towns and villages. Far off parties stay hidden.
+  // own towns and villages. Far off parties stay hidden. Night and storms cut the sight.
   function enemySeenByPlayer(ep) {
     if (ep.ally) return true;
-    if (Math.hypot(ep.x - party.x, ep.z - party.z) <= ENEMY_SIGHT_RANGE + COMPANION_RULES.scoutSight * companionTalentLevel('scout')) return true;
+    const sight = weatherSightMul();
+    if (Math.hypot(ep.x - party.x, ep.z - party.z) <= (ENEMY_SIGHT_RANGE + COMPANION_RULES.scoutSight * companionTalentLevel('scout')) * sight) return true;
     for (const p of places) {
       if (p.owner !== PLAYER_FACTION) continue;
-      const sight = p.projects && p.projects.watchtower ? PROJECT_RULES.watchtower.sight : SETTLEMENT_SIGHT_RANGE;
-      if (Math.hypot(ep.x - p.x, ep.z - p.z) <= sight) return true;
+      const tower = p.projects && p.projects.watchtower ? PROJECT_RULES.watchtower.sight : SETTLEMENT_SIGHT_RANGE;
+      if (Math.hypot(ep.x - p.x, ep.z - p.z) <= tower * sight) return true;
     }
     for (const ap of allyParties) {
-      if (ap.alive && Math.hypot(ep.x - ap.x, ep.z - ap.z) <= ENEMY_SIGHT_RANGE * 0.75) return true;
+      if (ap.alive && Math.hypot(ep.x - ap.x, ep.z - ap.z) <= ENEMY_SIGHT_RANGE * 0.75 * sight) return true;
     }
     return false;
   }
@@ -2897,6 +2995,7 @@ export function createCampaign(opts = {}) {
         v: SAVE_VERSION,
         day,
         dayTime,
+        weather: { kind: weather.kind, region: weather.region },
         mapSpread: S,
         party: { x: party.x, z: party.z, yaw: party.yaw },
         army: {
@@ -3439,6 +3538,8 @@ export function createCampaign(opts = {}) {
     finale.peaceBrokenDay = data.finale && typeof data.finale.peaceBrokenDay === 'number' ? Math.floor(data.finale.peaceBrokenDay) : 0;
     finale.endedDay = data.finale && typeof data.finale.endedDay === 'number' ? Math.floor(data.finale.endedDay) : 0;
     winMode = 'won';
+    weather.kind = data.weather && WEATHER_RULES[data.weather.kind] ? data.weather.kind : 'clear';
+    weather.region = landOf(party.x, party.z);
     defeatOpen = !!data.defeatOpen;
     defeatBy = data.defeatBy || '';
     updateWarbandVisibility();
@@ -3536,6 +3637,9 @@ export function createCampaign(opts = {}) {
     winOpen = false;
     winShown = false;
     resetFinale();
+    weather.kind = 'clear';
+    weather.region = landOf(party.x, party.z);
+    lastWeatherLook = '';
     defeatOpen = false;
     defeatBy = '';
     encounterCooldown = 0;
@@ -4982,6 +5086,8 @@ export function createCampaign(opts = {}) {
       freeForAll: fight.type === 'tournament'
         && clamp(Math.floor(fight.round || 1), 1, Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS)))
           >= Math.max(1, Math.floor(fight.rounds || TOURNAMENT_ROUNDS)),
+      // The light and the weather of the field where the fight is fought.
+      conditions: { weather: weather.kind, phase: phaseName(dayTime) },
     };
   }
 
@@ -4993,7 +5099,7 @@ export function createCampaign(opts = {}) {
 
   function updateHud() {
     setText($day, 'day', `Day ${day}`);
-    setText($phase, 'phase', phaseName(dayTime));
+    setText($phase, 'phase', `${phaseName(dayTime)} · ${weatherRule().name}`);
     setText($res, 'res', `${army.gold} gold · ${foodTotal()} food · ${totalTroops()} troops`);
     if ($courierBtn) {
       const unread = unreadLetters();
@@ -9813,6 +9919,9 @@ export function createCampaign(opts = {}) {
     // 8. The Last Chapter: a day of peace in the Grey's lands counts toward the coronation.
     const finNote = updateFinaleDay();
     if (finNote) parts.push(finNote);
+    // Weather: the sky may turn for the land where the party rides.
+    const weatherNote = updateWeatherDay();
+    if (weatherNote) parts.push(weatherNote);
     sfxc('bell');
     const updates = parts.slice(1).filter(Boolean);
     addChronicleDay(day, updates);
@@ -9847,6 +9956,68 @@ export function createCampaign(opts = {}) {
     partyRing.position.set(party.x, 0.08, party.z);
   }
 
+  // Weather and light on the map. Time of day and weather tint the sky, the fog and the
+  // lights; rain, snow or sand drift over the land in view.
+  function applyMapWeather(dt, time) {
+    const phase = phaseName(dayTime);
+    const ph = MAP_LIGHT[phase] || MAP_LIGHT.Midday;
+    const wx = MAP_WEATHER[weather.kind] || MAP_WEATHER.clear;
+    const look = `${phase}|${weather.kind}`;
+    if (look !== lastWeatherLook) {
+      lastWeatherLook = look;
+      hemi.intensity = ph.hemi * wx.hemi;
+      sun.intensity = ph.sun * wx.sun;
+      sun.color.setHex(ph.sunColor);
+      skyMat.color.setHex(ph.sky).multiply(weatherColor.setHex(wx.sky));
+      if (scene.fog) scene.fog.color.setHex(ph.fog).multiply(weatherColor.setHex(wx.fog));
+      if (weather.kind === 'rain') { weatherFxMat.color.setHex(0xbcd2e8); weatherFxMat.opacity = 0.5; weatherFx.visible = true; }
+      else if (weather.kind === 'snow') { weatherFxMat.color.setHex(0xffffff); weatherFxMat.opacity = 0.85; weatherFx.visible = true; }
+      else if (weather.kind === 'sandstorm') { weatherFxMat.color.setHex(0xe0b877); weatherFxMat.opacity = 0.42; weatherFx.visible = true; }
+      else weatherFx.visible = false;
+    }
+    if (scene.fog) {
+      scene.fog.near = fogBaseNear * ph.fogMul[0] * wx.fogMul[0];
+      scene.fog.far = fogBaseFar * ph.fogMul[1] * wx.fogMul[1];
+    }
+    if (!weatherFx.visible) return;
+    const halfX = Math.max(120, (viewHalfX || 900) * 1.12);
+    const halfZ = Math.max(120, (viewHalfZ || 700) * 1.12);
+    const TOP = 280;
+    const cx = camFocus.x;
+    const cz = camFocus.z;
+    const kind = weather.kind;
+    for (let i = 0; i < WEATHER_FX_MAX; i += 1) {
+      const s = weatherSeeds[i];
+      if (kind === 'rain') {
+        s.y -= (0.8 + s.s * 0.35) * dt;
+        if (s.y < 0) s.y += 1;
+        s.x += (18 / halfX) * dt;
+        if (s.x > 1) s.x -= 2;
+        weatherDummy.position.set(cx + s.x * halfX, s.y * TOP, cz + s.z * halfZ);
+        weatherDummy.rotation.set(0, 0, 0.14);
+        weatherDummy.scale.set(2.4, 34 + s.s * 20, 2.4);
+      } else if (kind === 'snow') {
+        s.y -= (0.12 + s.s * 0.08) * dt;
+        if (s.y < 0) s.y += 1;
+        s.x += Math.sin(time * 0.7 + s.p) * (5 / halfX) * dt;
+        weatherDummy.position.set(cx + s.x * halfX, s.y * TOP, cz + s.z * halfZ);
+        weatherDummy.rotation.set(s.p, s.p * 2, time * 0.3 + s.p);
+        weatherDummy.scale.setScalar(8 + s.s * 6);
+      } else {
+        // Sandstorm: long streaks of dust blown low across the land.
+        s.x += (0.28 + s.s * 0.2) * dt;
+        if (s.x > 1) s.x -= 2;
+        const y = 4 + s.y * 34 + Math.sin(time * 1.6 + s.p) * 2;
+        weatherDummy.position.set(cx + s.x * halfX, y, cz + s.z * halfZ);
+        weatherDummy.rotation.set(0, s.p, 0);
+        weatherDummy.scale.set(26 + s.s * 26, 2.2, 4 + s.s * 3);
+      }
+      weatherDummy.updateMatrix();
+      weatherFx.setMatrixAt(i, weatherDummy.matrix);
+    }
+    weatherFx.instanceMatrix.needsUpdate = true;
+  }
+
   // ---------------------------------------------------------- Update
   function update(dt, time) {
     for (const f of flags) f.pivot.rotation.y = Math.sin(time * 2.2 + f.phase) * 0.42;
@@ -9855,10 +10026,12 @@ export function createCampaign(opts = {}) {
       destRing.scale.setScalar(base * (1 + Math.sin(time * 5) * 0.06));
       destRingMat.opacity = 0.7 + Math.sin(time * 5) * 0.2;
     }
+    applyMapWeather(dt, time);
     if (mapBlocked()) {
       animateParty(dt, 0);
       return;
     }
+    if (ensureWeatherRegion()) showToast(weatherRule().line);
     if (encounterCooldown > 0) encounterCooldown = Math.max(0, encounterCooldown - dt);
 
     // Warbands ride the map and time passes even while the player stands still.
@@ -10431,8 +10604,10 @@ export function createCampaign(opts = {}) {
     // Keep the map clear to read: the fog starts beyond the visible land and softens the
     // far edge, whatever the size of the screen or the zoom.
     if (scene.fog) {
-      scene.fog.near = baseD * 0.78;
-      scene.fog.far = baseD * 1.75;
+      fogBaseNear = baseD * 0.78;
+      fogBaseFar = baseD * 1.75;
+      scene.fog.near = fogBaseNear;
+      scene.fog.far = fogBaseFar;
     }
   }
 
@@ -10507,6 +10682,7 @@ export function createCampaign(opts = {}) {
       defeatBy,
       warWon: allCapitalsOwned(),
       finale: { ...finale, goal: FINALE_RULES.peaceDays, ready: finaleReady() },
+      weather: weatherInfo(),
       lastReport,
       alert: $alert.classList.contains('hidden') ? '' : $alert.textContent,
       hasSave: hasSave(),
@@ -11018,6 +11194,29 @@ export function createCampaign(opts = {}) {
       updateLabelStates();
       save();
       return { warWon: allCapitalsOwned(), finale: { ...finale } };
+    },
+    // Test helpers: read or set the weather and the time of day on the map.
+    weather: () => weatherInfo(),
+    setWeather: (kind) => {
+      if (!WEATHER_RULES[kind]) return null;
+      weather.kind = kind;
+      weather.region = landOf(party.x, party.z);
+      lastWeatherLook = '';
+      applyMapWeather(0, 0);
+      updateWarbandVisibility();
+      updateHud();
+      save();
+      return weatherInfo();
+    },
+    setTimeOfDay: (t) => {
+      if (typeof t !== 'number' || !isFinite(t)) return null;
+      dayTime = clamp(t, 0, 0.999);
+      lastWeatherLook = '';
+      applyMapWeather(0, 0);
+      updateWarbandVisibility();
+      updateHud();
+      save();
+      return { dayTime: +dayTime.toFixed(3), phase: phaseName(dayTime), weather: weatherInfo() };
     },
     save,
     hasSave,

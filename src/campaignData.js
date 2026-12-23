@@ -458,6 +458,27 @@ export const FINALE_RULES = {
   prize: 1000, // gold for the champion of the coronation games
 };
 
+// Weather and time of day. Weather is local to the land where your riders are: rain in the
+// green lands and the forest isle, snow in the cold south of Normark and sandstorms in the
+// desert of Sahra. Night, dawn, dusk and storms cut how far your riders can spot, and rain,
+// snow and sand slow travel. The same weather and light follow you into battle.
+export const WEATHER_RULES = {
+  clear: { name: 'Clear', sightMul: 1, speedMul: 1, line: 'The sky clears.' },
+  rain: { name: 'Rain', sightMul: 0.8, speedMul: 0.88, line: 'Rain sets in over the land.' },
+  snow: { name: 'Snow', sightMul: 0.7, speedMul: 0.8, line: 'Snow begins to fall.' },
+  sandstorm: { name: 'Sandstorm', sightMul: 0.5, speedMul: 0.72, line: 'A sandstorm rises out of Sahra.' },
+};
+// The weather a land can have and how often (the chances add up to 1).
+export const WEATHER_BY_LAND = {
+  green: [['clear', 0.52], ['rain', 0.48]],
+  forest: [['clear', 0.42], ['rain', 0.58]],
+  desert: [['clear', 0.58], ['sandstorm', 0.42]],
+  snow: [['clear', 0.42], ['snow', 0.58]],
+};
+export const WEATHER_CHANGE_CHANCE = 0.45; // chance each new day that the weather turns
+// How far your riders can see by the light of day.
+export const PHASE_SIGHT = { Night: 0.55, Dawn: 0.85, Morning: 1, Midday: 1, Afternoon: 1, Dusk: 0.8 };
+
 // Skills you raise with skill points earned from experience. Each rank has the listed effect.
 // The four weapon skills match the `skill` field on weapon items. Only the skill that
 // matches the weapon in your hand adds damage; the others wait for you to equip that kind.
