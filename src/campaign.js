@@ -134,7 +134,7 @@ const CAM_HALF_Z = ((MAP_Z1 - MAP_Z0) / 2) * S; // camera view around the map ce
 const CAM_HALF_X = ((MAP_X1 - MAP_X0) / 2) * S;
 const CAM_ZOOM_MAX = 3; // zoom 1 shows the whole map; zoomed in this far you see war parties clearly
 const PLAY_BOUNDS = { minX: (MAP_X0 + 30) * S, maxX: (MAP_X1 - 30) * S, minZ: (MAP_Z0 + 25) * S, maxZ: (MAP_Z1 - 25) * S };
-const DAY_LENGTH = 64; // seconds of travel for one full day
+const DAY_LENGTH = 120; // seconds of travel for one full day
 const CHRONICLE_MAX_DAYS = 30; // days kept in the Summary panel
 // Food is bought by kind (see FOODS): cheap kinds spoil fast, costly kinds keep for weeks.
 const ENCOUNTER_RANGE = 3.6; // map units: warbands this close come to blows
