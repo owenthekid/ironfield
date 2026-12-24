@@ -802,23 +802,90 @@ export const CARAVAN_RULES = {
   robFavourLoss: 12, // favour lost with the caravan's kingdom when you rob it
 };
 
-// Town projects. A town you own can build one project at a time. Each project is built
-// once in that town and then works for you every day.
+// Settlement upgrades. A settlement you own builds one upgrade at a time. Each upgrade has
+// levels: the next level costs more gold and takes more days, and its effect grows. A
+// village has its own three upgrades; cities and capitals share the town upgrades; and a
+// capital alone may build the royal upgrades. scope: 'village' | 'town' | 'capital'.
 export const PROJECT_RULES = {
+  farm: {
+    name: 'Farm', scope: 'village',
+    levels: [
+      { cost: 70, days: 1, taxBonus: 0.5, desc: 'Village tax rises 50%.' },
+      { cost: 130, days: 2, taxBonus: 1.0, desc: 'Village tax rises 100%.' },
+      { cost: 200, days: 2, taxBonus: 1.5, desc: 'Village tax rises 150%.' },
+    ],
+  },
+  watchpost: {
+    name: 'Watch post', scope: 'village',
+    levels: [
+      { cost: 90, days: 2, sight: 90, desc: 'Your riders spot enemy war parties within 90 map units of this village instead of 62.' },
+      { cost: 160, days: 2, sight: 125, desc: 'Your riders spot enemy war parties within 125 map units of this village.' },
+    ],
+  },
+  palisade: {
+    name: 'Palisade', scope: 'village',
+    levels: [
+      { cost: 80, days: 2, garrisonBonus: 5, growBonus: 2, desc: 'The village keeps 2 more militia and can hold 5 more soldiers in its garrison.' },
+      { cost: 140, days: 2, garrisonBonus: 10, growBonus: 4, desc: 'The village keeps 4 more militia and can hold 10 more soldiers in its garrison.' },
+      { cost: 220, days: 3, garrisonBonus: 15, growBonus: 6, desc: 'The village keeps 6 more militia and can hold 15 more soldiers in its garrison.' },
+    ],
+  },
   market: {
-    name: 'Market', cost: 160, days: 2, taxBonus: 0.2, sellBonus: 0.15,
-    desc: 'Taxes from this town rise 20%, and goods sell for 15% more here.',
+    name: 'Market', scope: 'town',
+    levels: [
+      { cost: 160, days: 2, taxBonus: 0.2, sellBonus: 0.15, desc: 'Taxes from this town rise 20%, and goods sell for 15% more here.' },
+      { cost: 280, days: 3, taxBonus: 0.4, sellBonus: 0.3, desc: 'Taxes from this town rise 40%, and goods sell for 30% more here.' },
+      { cost: 440, days: 4, taxBonus: 0.65, sellBonus: 0.45, desc: 'Taxes from this town rise 65%, and goods sell for 45% more here.' },
+    ],
   },
   watchtower: {
-    name: 'Watchtower', cost: 130, days: 2, sight: 105,
-    desc: 'Your riders spot enemy war parties within 105 map units of this town instead of 62.',
+    name: 'Watchtower', scope: 'town',
+    levels: [
+      { cost: 130, days: 2, sight: 105, desc: 'Your riders spot enemy war parties within 105 map units of this town instead of 62.' },
+      { cost: 220, days: 3, sight: 140, desc: 'Your riders spot enemy war parties within 140 map units of this town.' },
+      { cost: 330, days: 3, sight: 185, desc: 'Your riders spot enemy war parties within 185 map units of this town.' },
+    ],
   },
   mill: {
-    name: 'Mill', cost: 110, days: 2, grainPerDay: 1,
-    desc: 'Your party gets 1 Grain each day while you hold this town.',
+    name: 'Mill', scope: 'town',
+    levels: [
+      { cost: 110, days: 2, grainPerDay: 1, desc: 'Your party gets 1 Grain each day while you hold this town.' },
+      { cost: 190, days: 2, grainPerDay: 2, desc: 'Your party gets 2 Grain each day while you hold this town.' },
+      { cost: 290, days: 3, grainPerDay: 3, desc: 'Your party gets 3 Grain each day while you hold this town.' },
+    ],
+  },
+  infirmary: {
+    name: 'Infirmary', scope: 'town',
+    levels: [
+      { cost: 150, days: 2, healBonus: 0.1, desc: 'While you hold this town, 1 wounded soldier in 10 more heals each day.' },
+      { cost: 250, days: 3, healBonus: 0.2, desc: 'While you hold this town, 2 wounded soldiers in 10 more heal each day.' },
+    ],
+  },
+  treasury: {
+    name: 'Royal treasury', scope: 'capital',
+    levels: [
+      { cost: 240, days: 3, goldPerDay: 15, desc: 'The royal treasury pays 15 more gold into your chest each day.' },
+      { cost: 380, days: 3, goldPerDay: 30, desc: 'The royal treasury pays 30 more gold into your chest each day.' },
+      { cost: 560, days: 4, goldPerDay: 50, desc: 'The royal treasury pays 50 more gold into your chest each day.' },
+    ],
+  },
+  barracks: {
+    name: 'Royal barracks', scope: 'capital',
+    levels: [
+      { cost: 200, days: 2, garrisonBonus: 10, desc: 'The capital can hold 10 more soldiers in its garrison.' },
+      { cost: 340, days: 3, garrisonBonus: 20, desc: 'The capital can hold 20 more soldiers in its garrison.' },
+      { cost: 520, days: 4, garrisonBonus: 35, desc: 'The capital can hold 35 more soldiers in its garrison.' },
+    ],
+  },
+  academy: {
+    name: 'Royal academy', scope: 'capital',
+    levels: [
+      { cost: 300, days: 3, xpBonus: 0.15, desc: 'Your party earns 15% more experience from won battles.' },
+      { cost: 500, days: 4, xpBonus: 0.3, desc: 'Your party earns 30% more experience from won battles.' },
+    ],
   },
 };
-export const PROJECT_ORDER = ['market', 'watchtower', 'mill'];
+export const PROJECT_ORDER = ['farm', 'watchpost', 'palisade', 'market', 'watchtower', 'mill', 'infirmary', 'treasury', 'barracks', 'academy'];
 
 // Rival kingdoms at peace with the Grey sometimes hold a tournament or a feast in their
 // capital. Ride there as a guest: fight in the tournament for a prize and favour, or

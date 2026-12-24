@@ -481,8 +481,8 @@ export function createCampaign(opts = {}) {
     flagMesh: null,
     offers: [], // town contract board
     dungeon: [], // captured lords and captains locked up in this town (capitals only)
-    projects: {}, // town projects built here (see PROJECT_RULES)
-    build: null, // project under construction: { id, daysLeft }
+    projects: {}, // settlement upgrades built here: id → level (see PROJECT_RULES)
+    build: null, // upgrade under construction: { id, level, daysLeft }
     prices: rollGoodPrices(), // daily local price factor for each trade good
     // Grey settlements hold a militia that grows each few days. Enemy settlements hold
     // their defense force (a village militia or a capital garrison).
@@ -1702,7 +1702,7 @@ export function createCampaign(opts = {}) {
     if (!TRADE_RULES.goods.includes(id)) return sellPrice(id);
     const R = TRADE_RULES;
     let mul = goodTownFactor(p, id) * R.sellMarkdown * (1 + 0.05 * skillRank('barter'));
-    if (p && p.kind === 'town' && p.projects && p.projects.market) mul *= 1 + PROJECT_RULES.market.sellBonus;
+    if (p && p.kind === 'town') mul *= 1 + projectEffect(p, 'market', 'sellBonus');
     mul *= 1 + COMPANION_RULES.traderSell * companionTalentLevel('trader');
     return Math.max(1, Math.round(it.value * mul));
   }
@@ -2262,7 +2262,7 @@ export function createCampaign(opts = {}) {
   function healWounded() {
     const total = woundedTotal();
     if (total <= 0) return 0;
-    let heal = Math.max(1, Math.ceil(total * WOUNDED_HEAL_SHARE));
+    let heal = Math.max(1, Math.ceil(total * (WOUNDED_HEAL_SHARE + bestOwnedEffect('infirmary', 'healBonus'))));
     let healed = 0;
     for (const k of Object.keys(army.wounded)) {
       const n = Math.min(army.wounded[k], heal);
@@ -2304,6 +2304,58 @@ export function createCampaign(opts = {}) {
   function recoveryDaysLeft(p) {
     if (!isRaided(p)) return 0;
     return Math.max(0, RAID_RECOVERY_DAYS - (day - p.raidedDay));
+  }
+  // ---------- Settlement upgrades
+  // Each upgrade has levels (see PROJECT_RULES). p.projects[id] is the level built so far;
+  // 0 or missing means not built yet. Old saves stored true, which counts as level 1.
+  function projectMaxLevel(id) {
+    const P = PROJECT_RULES[id];
+    return P && P.levels ? P.levels.length : 0;
+  }
+  function projectScopeOk(p, id) {
+    const P = PROJECT_RULES[id];
+    if (!p || !P) return false;
+    if (P.scope === 'village') return p.kind === 'village';
+    if (P.scope === 'town') return p.kind === 'town';
+    if (P.scope === 'capital') return p.kind === 'town' && !!p.capital;
+    return false;
+  }
+  function projectLevel(p, id) {
+    const v = p && p.projects ? p.projects[id] : 0;
+    if (v === true) return 1;
+    const n = typeof v === 'number' ? Math.floor(v) : 0;
+    return Math.max(0, Math.min(projectMaxLevel(id), n));
+  }
+  // The value of one effect (taxBonus, sight, grainPerDay…) at the level built in this place.
+  function projectEffect(p, id, key, fallback = 0) {
+    const lvl = projectLevel(p, id);
+    if (lvl <= 0) return fallback;
+    const P = PROJECT_RULES[id];
+    const L = P && P.levels ? P.levels[lvl - 1] : null;
+    return L && typeof L[key] === 'number' ? L[key] : fallback;
+  }
+  // The best effect of an upgrade among all places you own (used by town-wide talents).
+  function bestOwnedEffect(id, key) {
+    let best = 0;
+    for (const p of places) {
+      if (p.owner !== PLAYER_FACTION || !projectScopeOk(p, id)) continue;
+      const v = projectEffect(p, id, key);
+      if (v > best) best = v;
+    }
+    return best;
+  }
+  // The most soldiers a settlement can hold behind its walls: its base garrison room plus
+  // the levels of its barracks (capital) or palisade (village).
+  function garrisonCap(p) {
+    return SETTLEMENT_RULES[p.kind].garrisonMax
+      + projectEffect(p, 'barracks', 'garrisonBonus')
+      + projectEffect(p, 'palisade', 'garrisonBonus');
+  }
+  // The garrison stops growing on its own at this size: the base growth cap plus the
+  // palisade's extra militia, never more than the walls can hold.
+  function garrisonGrowMax(p) {
+    const rule = SETTLEMENT_RULES[p.kind];
+    return Math.min(rule.growMax + projectEffect(p, 'palisade', 'growBonus'), garrisonCap(p));
   }
   function enemyTotal(ep) {
     return ep.troops.foot + ep.troops.archer + ep.troops.rider;
@@ -2433,7 +2485,9 @@ export function createCampaign(opts = {}) {
     if (Math.hypot(ep.x - party.x, ep.z - party.z) <= (ENEMY_SIGHT_RANGE + COMPANION_RULES.scoutSight * companionTalentLevel('scout')) * sight) return true;
     for (const p of places) {
       if (p.owner !== PLAYER_FACTION) continue;
-      const tower = p.projects && p.projects.watchtower ? PROJECT_RULES.watchtower.sight : SETTLEMENT_SIGHT_RANGE;
+      const tower = (p.kind === 'village'
+        ? projectEffect(p, 'watchpost', 'sight')
+        : projectEffect(p, 'watchtower', 'sight')) || SETTLEMENT_SIGHT_RANGE;
       if (Math.hypot(ep.x - p.x, ep.z - p.z) <= tower * sight) return true;
     }
     for (const ap of allyParties) {
@@ -2573,7 +2627,7 @@ export function createCampaign(opts = {}) {
     if (p.owner !== PLAYER_FACTION || isRaided(p) || p.lord) return 0;
     const base = SETTLEMENT_RULES[p.kind].tax;
     let mul = 1 + 0.1 * skillRank('steward');
-    if (p.kind === 'town' && p.projects && p.projects.market) mul += PROJECT_RULES.market.taxBonus;
+    mul += p.kind === 'village' ? projectEffect(p, 'farm', 'taxBonus') : projectEffect(p, 'market', 'taxBonus');
     return Math.round(base * mul);
   }
   function lordOf(p) {
@@ -3022,7 +3076,7 @@ export function createCampaign(opts = {}) {
           offers: (p.offers || []).map((c) => ({ ...c })),
           dungeon: [...dungeonOf(p)],
           lord: p.lord || null,
-          projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, true])),
+          projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, projectLevel(p, k)])),
           build: p.build ? { ...p.build } : null,
           prices: { ...(p.prices || {}) },
         })),
@@ -3367,10 +3421,24 @@ export function createCampaign(opts = {}) {
       p.lord = sp.lord && allyParties.some((a) => a.id === sp.lord) ? sp.lord : null;
       p.projects = {};
       if (sp.projects && typeof sp.projects === 'object') {
-        for (const id of PROJECT_ORDER) if (sp.projects[id]) p.projects[id] = true;
+        for (const id of PROJECT_ORDER) {
+          const v = sp.projects[id];
+          if (!v) continue;
+          // Old saves stored true for a built project: that is level 1.
+          const lvl = v === true ? 1 : Math.max(0, Math.min(projectMaxLevel(id), Math.floor(Number(v) || 0)));
+          if (lvl > 0) p.projects[id] = lvl;
+        }
       }
       p.build = sp.build && PROJECT_RULES[sp.build.id]
-        ? { id: sp.build.id, daysLeft: Math.max(0, Math.floor(sp.build.daysLeft || 0)) }
+        ? {
+            id: sp.build.id,
+            daysLeft: Math.max(0, Math.floor(sp.build.daysLeft || 0)),
+            level: clamp(
+              Math.floor(Number(sp.build.level) || 0) || projectLevel(p, sp.build.id) + 1,
+              1,
+              projectMaxLevel(sp.build.id),
+            ),
+          }
         : null;
       p.prices = rollGoodPrices();
       if (sp.prices && typeof sp.prices === 'object') {
@@ -5693,36 +5761,48 @@ export function createCampaign(opts = {}) {
           html += `<div class="town-note">Grant this ${what} to a lord and it becomes his to tax and care for. In return his war party grows a little each day, and a new fief pleases him: his loyalty rises.</div>`;
         }
       }
-      // Town projects: a market, a watchtower or a mill, built one at a time in a town.
-      if (p.kind === 'town') {
-        const built = PROJECT_ORDER.filter((id) => p.projects && p.projects[id]);
-        const unbuilt = PROJECT_ORDER.filter((id) => !(p.projects && p.projects[id]));
-        if (unbuilt.length) {
-          row = '<div class="town-row"><span class="town-row-label">Projects</span>';
-          for (const id of unbuilt) {
+      // Upgrades: a village, city or capital builds its own (see PROJECT_RULES). Each one
+      // has levels; the next level costs more and does more. One upgrade is built at a time.
+      {
+        const order = PROJECT_ORDER.filter((id) => projectScopeOk(p, id));
+        const openIds = order.filter((id) => projectLevel(p, id) < projectMaxLevel(id));
+        if (openIds.length) {
+          row = '<div class="town-row"><span class="town-row-label">Upgrades</span>';
+          for (const id of openIds) {
             const P = PROJECT_RULES[id];
+            const lvl = projectLevel(p, id);
+            const next = P.levels[lvl];
             const busy = !!p.build;
-            row += `<button class="act-btn" type="button" data-act="build-project" data-project="${id}"${army.gold < P.cost || busy ? ' disabled' : ''}>Build ${P.name} <em>${P.cost} gold · ${P.days} days</em></button>`;
+            const label = lvl ? `Upgrade ${P.name} to level ${lvl + 1}` : `Build ${P.name}`;
+            row += `<button class="act-btn" type="button" data-act="build-project" data-project="${id}"${army.gold < next.cost || busy ? ' disabled' : ''}>${label} <em>${next.cost} gold · ${next.days} ${next.days === 1 ? 'day' : 'days'}</em></button>`;
           }
           row += '</div>';
           html += row;
         }
-        let pnote = '';
+        const notes = [];
         if (p.build) {
           const B = PROJECT_RULES[p.build.id];
-          pnote += `Building ${B.name} in ${p.name}: ${p.build.daysLeft} ${p.build.daysLeft === 1 ? 'day' : 'days'} left. `;
+          const bl = p.build.level || projectLevel(p, p.build.id) + 1;
+          notes.push(`Building ${B.name}${bl > 1 ? ` level ${bl}` : ''} in ${p.name}: ${p.build.daysLeft} ${p.build.daysLeft === 1 ? 'day' : 'days'} left.`);
         }
-        if (built.length) pnote += `Built here: ${built.map((id) => PROJECT_RULES[id].name).join(', ')}. `;
-        if (unbuilt.length) pnote += unbuilt.map((id) => `${PROJECT_RULES[id].name}: ${PROJECT_RULES[id].desc}`).join(' ');
-        if (pnote) html += `<div class="town-note">${pnote.trim()}</div>`;
+        const builtHere = order.filter((id) => projectLevel(p, id) > 0)
+          .map((id) => `${PROJECT_RULES[id].name} level ${projectLevel(p, id)}/${projectMaxLevel(id)}`);
+        notes.push(builtHere.length ? `Upgrades here: ${builtHere.join(', ')}.` : 'No upgrades here yet.');
+        for (const id of openIds) {
+          const P = PROJECT_RULES[id];
+          const lvl = projectLevel(p, id);
+          notes.push(`${P.name} level ${lvl + 1}: ${P.levels[lvl].desc}`);
+        }
+        if (!openIds.length) notes.push('Every upgrade here is at its top level.');
+        html += `<div class="town-note">${notes.join(' ')}</div>`;
       }
       // Tax and garrison. Pick which troops stay to hold the walls.
-      const rule = SETTLEMENT_RULES[p.kind];
       const raided = isRaided(p);
       const daysLeft = recoveryDaysLeft(p);
       const gRanks = garrisonRanks(p);
       const gTotal = garrisonTotal(p);
-      const gFull = gTotal >= rule.garrisonMax;
+      const gCap = garrisonCap(p);
+      const gFull = gTotal >= gCap;
       const taxText = p.lord ? `to ${(lordOf(p) || {}).name || 'your lord'}` : `${taxOf(p)} gold/day`;
       const gList = [];
       for (const [kind, B] of Object.entries(TROOP_BRANCHES)) {
@@ -5732,7 +5812,7 @@ export function createCampaign(opts = {}) {
         }
       }
       const gRanksText = gList.length ? gList.join(', ') : 'empty';
-      html += `<div class="town-note">Tax: ${taxText} · Garrison: ${gTotal}/${rule.garrisonMax} — ${gRanksText}${raided ? ` · Raided, recovers in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}</div>`;
+      html += `<div class="town-note">Tax: ${taxText} · Garrison: ${gTotal}/${gCap} — ${gRanksText}${raided ? ` · Raided, recovers in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}` : ''}</div>`;
       // Station: pick the exact branch and rank of each soldier who stays to hold the walls.
       let stationRow = '<div class="town-row"><span class="town-row-label">Station</span>';
       let anyStation = false;
@@ -6038,7 +6118,8 @@ export function createCampaign(opts = {}) {
       }
     }
     const priceLine = R.goods.map((gid) => `${ITEMS[gid].name}: buy ${goodBuyPriceAt(p, gid)}, sell ${goodSellPriceAt(p, gid)}`).join(' · ');
-    const market = p.owner === PLAYER_FACTION && p.projects && p.projects.market ? ' Your market adds 15% to goods sold here.' : '';
+    const mktLvl = p.owner === PLAYER_FACTION ? projectLevel(p, 'market') : 0;
+    const market = mktLvl ? ` Your market (level ${mktLvl}) adds ${Math.round(projectEffect(p, 'market', 'sellBonus') * 100)}% to goods sold here.` : '';
     out += `<div class="town-note">Trade goods in ${p.name}: ${priceLine}. Each good is cheap in the kingdom that makes it and dear far away, and every town's prices change a little each day.${market}</div>`;
     return out;
   }
@@ -6080,18 +6161,26 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
-  // Start a town project: a market, a watchtower or a mill (see PROJECT_RULES).
+  // Start building the next level of an upgrade in a settlement you own (see PROJECT_RULES).
   function doBuildProject(id) {
     const p = openPanelFor;
     const P = PROJECT_RULES[id];
-    if (!p || p.owner !== PLAYER_FACTION || p.kind !== 'town' || !P) return false;
-    if (!p.projects) p.projects = {};
-    if (p.projects[id]) { townSay(`${P.name} is already built in ${p.name}.`); return false; }
-    if (p.build) { townSay(`${p.name} is already building ${PROJECT_RULES[p.build.id].name}. Finish it first.`); return false; }
-    if (army.gold < P.cost) { townSay(`${P.name} costs ${P.cost} gold. You have ${army.gold}.`); return false; }
-    army.gold -= P.cost;
-    p.build = { id, daysLeft: P.days };
-    townSay(`Building ${P.name} in ${p.name} for ${P.cost} gold. Ready in ${P.days} ${P.days === 1 ? 'day' : 'days'}. ${P.desc}`);
+    if (!p || p.owner !== PLAYER_FACTION || !P || !projectScopeOk(p, id)) return false;
+    const lvl = projectLevel(p, id);
+    const max = projectMaxLevel(id);
+    if (lvl >= max) { townSay(`${P.name} is already at its top level in ${p.name}.`); return false; }
+    if (p.build) {
+      const B = PROJECT_RULES[p.build.id];
+      const bl = p.build.level || projectLevel(p, p.build.id) + 1;
+      townSay(`${p.name} is already building ${B.name}${bl > 1 ? ` level ${bl}` : ''}. Finish it first.`);
+      return false;
+    }
+    const next = P.levels[lvl];
+    const nextLvl = lvl + 1;
+    if (army.gold < next.cost) { townSay(`${P.name} level ${nextLvl} costs ${next.cost} gold. You have ${army.gold}.`); return false; }
+    army.gold -= next.cost;
+    p.build = { id, level: nextLvl, daysLeft: next.days };
+    townSay(`Building ${P.name}${nextLvl > 1 ? ` level ${nextLvl}` : ''} in ${p.name} for ${next.cost} gold. Ready in ${next.days} ${next.days === 1 ? 'day' : 'days'}. ${next.desc}`);
     sfxc('coin');
     save();
     renderTownPanel();
@@ -6242,7 +6331,7 @@ export function createCampaign(opts = {}) {
   function doStation(kind, rank) {
     const p = openPanelFor;
     if (!p || p.owner !== PLAYER_FACTION) return false;
-    const rule = SETTLEMENT_RULES[p.kind];
+    const cap = garrisonCap(p);
     if (!kind || !TROOP_BRANCHES[kind]) {
       const first = Object.keys(TROOP_BRANCHES).find((k) => army.troops[k] > 0);
       if (!first) { townSay('You have no fit troops to station.'); return false; }
@@ -6258,7 +6347,7 @@ export function createCampaign(opts = {}) {
       r = R.ranks.findIndex((_, i) => branchRankCount(kind, i) > 0);
       if (r < 0) { townSay(`You have no ${TROOPS[kind].plural.toLowerCase()} to station.`); return false; }
     }
-    if (garrisonTotal(p) >= rule.garrisonMax) { townSay(`The garrison of ${p.name} is full (${rule.garrisonMax}).`); return false; }
+    if (garrisonTotal(p) >= cap) { townSay(`The garrison of ${p.name} is full (${cap}).`); return false; }
     addGarrisonRank(p, kind, r, 1);
     removeFromRank(kind, r);
     townSay(`Stationed 1 ${R.ranks[r].name} in ${p.name}.`);
@@ -9417,12 +9506,13 @@ export function createCampaign(opts = {}) {
     return { result, rows, report };
   }
 
-  // Experience row for a battle result card.
+  // Experience row for a battle result card. A royal academy raises the experience earned.
   function xpRow(xp) {
-    const lv = addXp(xp);
+    const gain = Math.max(1, Math.round(xp * (1 + bestOwnedEffect('academy', 'xpBonus'))));
+    const lv = addXp(gain);
     return {
       label: 'Experience',
-      value: `+${xp} XP` + (lv ? ` · level ${skills.level}! +${lv} skill point${lv === 1 ? '' : 's'}` : ''),
+      value: `+${gain} XP` + (lv ? ` · level ${skills.level}! +${lv} skill point${lv === 1 ? '' : 's'}` : ''),
     };
   }
 
@@ -9936,11 +10026,18 @@ export function createCampaign(opts = {}) {
       army.gold += taxes;
       parts.push(`Taxes +${taxes} gold.`);
     }
+    // Royal treasuries pay extra gold each day.
+    let royalGold = 0;
+    for (const p of places) if (p.owner === PLAYER_FACTION) royalGold += projectEffect(p, 'treasury', 'goldPerDay');
+    if (royalGold > 0) {
+      army.gold += royalGold;
+      parts.push(`Royal treasury +${royalGold} gold.`);
+    }
     // 3. Garrisons grow slowly in owned settlements.
     for (const p of places) {
       if (p.owner !== PLAYER_FACTION || isRaided(p)) continue;
       const rule = SETTLEMENT_RULES[p.kind];
-      if (garrisonTotal(p) < Math.min(rule.growMax, rule.garrisonMax) && day % rule.growDays === 0) {
+      if (garrisonTotal(p) < garrisonGrowMax(p) && day % rule.growDays === 0) {
         addGarrisonRank(p, 'foot', 0, 1);
       }
     }
@@ -10013,7 +10110,7 @@ export function createCampaign(opts = {}) {
       if (!fiefs.length) continue;
       for (const f of fiefs) {
         const vRule = SETTLEMENT_RULES.village;
-        if (f.owner === PLAYER_FACTION && !isRaided(f) && garrisonTotal(f) < Math.min(vRule.growMax, vRule.garrisonMax)) {
+        if (f.owner === PLAYER_FACTION && !isRaided(f) && garrisonTotal(f) < Math.min(vRule.growMax + projectEffect(f, 'palisade', 'growBonus'), garrisonCap(f))) {
           addGarrisonRank(f, 'foot', 0, 1);
         }
       }
@@ -10029,7 +10126,8 @@ export function createCampaign(opts = {}) {
         }
       }
     }
-    // 3d. Town projects: work moves on, and finished mills send grain to your party each day.
+    // 3d. Settlement upgrades: work moves on, and finished mills send grain to your party
+    // each day. A higher mill level sends more grain.
     for (const p of places) {
       if (!p.build) continue;
       p.build.daysLeft -= 1;
@@ -10038,20 +10136,26 @@ export function createCampaign(opts = {}) {
         const P = PROJECT_RULES[id];
         if (P) {
           if (!p.projects) p.projects = {};
-          p.projects[id] = true;
-          if (p.owner === PLAYER_FACTION) parts.push(`${P.name} finished in ${p.name}.`);
+          const prev = projectLevel(p, id);
+          const want = Math.floor(Number(p.build.level) || 0) || prev + 1;
+          const lvl = clamp(Math.max(prev + 1, want), 1, projectMaxLevel(id));
+          p.projects[id] = lvl;
+          if (p.owner === PLAYER_FACTION) parts.push(`${P.name}${lvl > 1 ? ` level ${lvl}` : ''} finished in ${p.name}.`);
         }
         p.build = null;
       }
     }
-    const mills = places.filter((p) => p.owner === PLAYER_FACTION && p.projects && p.projects.mill);
+    const mills = places.filter((p) => p.owner === PLAYER_FACTION && projectEffect(p, 'mill', 'grainPerDay') > 0);
     if (mills.length) {
+      let millGrain = 0;
       for (const p of mills) {
+        const g = projectEffect(p, 'mill', 'grainPerDay');
+        millGrain += g;
         const have = army.foodStock.grain || 0;
         if (have === 0) army.foodAge.grain = 0;
-        army.foodStock.grain = have + PROJECT_RULES.mill.grainPerDay;
+        army.foodStock.grain = have + g;
       }
-      parts.push(`Your ${mills.length === 1 ? 'mill' : 'mills'} at ${mills.map((p) => p.name).join(', ')} ${mills.length === 1 ? 'sends' : 'send'} ${mills.length * PROJECT_RULES.mill.grainPerDay} grain to your party.`);
+      parts.push(`Your ${mills.length === 1 ? 'mill' : 'mills'} at ${mills.map((p) => p.name).join(', ')} ${mills.length === 1 ? 'sends' : 'send'} ${millGrain} grain to your party.`);
     }
     // 3e. Companions come back from carrying letters by hand; lords weigh their loyalty.
     const compDayNotes = updateCompanionsDay();
@@ -10928,12 +11032,12 @@ export function createCampaign(opts = {}) {
         garrisonMix: garrisonTroops(p),
         garrisonRanks: garrisonRanks(p),
         tax: taxOf(p),
-        garrisonMax: SETTLEMENT_RULES[p.kind].garrisonMax,
+        garrisonMax: garrisonCap(p),
         captured: p.captured,
         lord: p.lord || null,
         offers: (p.offers || []).map((c) => ({ ...c })),
         dungeon: [...dungeonOf(p)],
-        projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, true])),
+        projects: Object.fromEntries(Object.keys(p.projects || {}).filter((k) => p.projects[k]).map((k) => [k, projectLevel(p, k)])),
         build: p.build ? { ...p.build } : null,
         prices: { ...(p.prices || {}) },
         goodPrices: Object.fromEntries(TRADE_RULES.goods.map((g) => [g, { buy: goodBuyPriceAt(p, g), sell: goodSellPriceAt(p, g) }])),
@@ -11089,6 +11193,17 @@ export function createCampaign(opts = {}) {
     sellGood: doSellGood,
     buyGood: doBuyGood,
     buildProject: doBuildProject,
+    // Test helper: set an upgrade's level in a place at once.
+    setProject: (placeId, id, level = 1) => {
+      const p = byId.get(placeId);
+      if (!p || !PROJECT_RULES[id]) return null;
+      const lvl = Math.max(0, Math.min(projectMaxLevel(id), Math.floor(Number(level) || 0)));
+      if (!p.projects) p.projects = {};
+      if (lvl > 0) p.projects[id] = lvl; else delete p.projects[id];
+      refreshPanels();
+      save();
+      return { place: p.id, project: id, level: lvl };
+    },
     buildBoat: doBuildBoat,
     // Test helper: give the player a boat at once.
     grantBoat: () => {

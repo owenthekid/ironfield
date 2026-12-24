@@ -4056,6 +4056,9 @@ window.__ironfield = {
   campaignBuildProject(project) {
     return campaign ? campaign.buildProject(project) : false;
   },
+  campaignSetProject(placeId, id, level = 1) {
+    return campaign ? campaign.setProject(placeId, id, level) : null;
+  },
   campaignGrantBoat() {
     return campaign ? campaign.grantBoat() : false;
   },
