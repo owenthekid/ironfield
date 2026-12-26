@@ -735,6 +735,21 @@ export const EXECUTION_RULES = {
   allyRelationLoss: 25, // favour lost with each kingdom allied to that kingdom
 };
 
+// A rival leader slain in battle. If your own strike fells a rival lord, king or captain in
+// a battle you win, there is a small chance he dies of the blow. The result is the
+// opposite of a public execution: your lords take heart, the beaten kingdom makes peace
+// and pays you tribute while it recovers, and the other kingdoms praise the deed. While a
+// kingdom recovers it pays tribute each day and will not break the peace.
+export const SLAY_RULES = {
+  chance: 0.1, // chance in 1 that the beaten leader dies from your own strike
+  loyaltyGain: 50, // loyalty each of your lords gains
+  favourGain: 50, // favour the beaten kingdom gains with you
+  otherFavourGain: 25, // favour every other kingdom gains with you
+  tributeGold: 150, // gold the beaten kingdom pays at once
+  tributePerDay: 20, // gold it pays each day while it recovers
+  tributeDays: 8, // days the beaten kingdom pays tribute and keeps the peace
+};
+
 // Small events on the map. Between the wars a little happens each day: a village fire, a
 // good harvest, a letter from a lady, a lord asking for help against raiders, or a
 // captured merchant who pays for his freedom.

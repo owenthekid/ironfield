@@ -15,7 +15,7 @@ import {
   FOODS, FOOD_RULES, GRAND_TOURNAMENT, FINALE_RULES, LADY_TALK,
   WEATHER_RULES, WEATHER_BY_LAND, WEATHER_CHANGE_CHANCE, PHASE_SIGHT,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
-  COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SMALL_EVENT_RULES,
+  COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SLAY_RULES, SMALL_EVENT_RULES,
   OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES,
 } from './campaignData.js';
 
@@ -1544,7 +1544,7 @@ export function createCampaign(opts = {}) {
   const dip = {};
   function resetDiplomacy() {
     for (const f of DIP_FACTIONS) {
-      dip[f] = { status: 'peace', relation: DIPLOMACY_RULES.startRelation, sinceDay: 1, giftDay: 0, letterDay: 0, offerDay: 0 };
+      dip[f] = { status: 'peace', relation: DIPLOMACY_RULES.startRelation, sinceDay: 1, giftDay: 0, letterDay: 0, offerDay: 0, tributeDaysLeft: 0, tributePerDay: 0 };
     }
   }
   resetDiplomacy();
@@ -3162,6 +3162,9 @@ export function createCampaign(opts = {}) {
       if (typeof s.giftDay === 'number') d.giftDay = s.giftDay;
       if (typeof s.letterDay === 'number') d.letterDay = s.letterDay;
       if (typeof s.offerDay === 'number') d.offerDay = s.offerDay;
+      // Tribute from a beaten kingdom. Older saves have none.
+      if (typeof s.tributeDaysLeft === 'number') d.tributeDaysLeft = clamp(Math.floor(s.tributeDaysLeft), 0, 999);
+      if (typeof s.tributePerDay === 'number') d.tributePerDay = Math.max(0, Math.floor(s.tributePerDay));
     }
     // Crowns of the rival kingdoms. Older saves keep their founding kings.
     resetCrowns();
@@ -6238,6 +6241,56 @@ export function createCampaign(opts = {}) {
     return true;
   }
 
+  // A rival leader is put to death for good: his war band never rides again. Contracts
+  // and lord orders to hunt him lapse. If he was the king, a captain under him is crowned
+  // in his place and rules that land in his stead. Returns a note about the new ruler.
+  function eliminateLeader(ep) {
+    if (!ep) return '';
+    const F = FACTIONS[ep.faction] || fallbackFaction;
+    ep.executed = true;
+    ep.alive = false;
+    ep.state = 'gone';
+    ep.siegeDaysLeft = 0;
+    ep.raidDaysLeft = 0;
+    ep.raidId = null;
+    ep.targetId = null;
+    ep.aidId = null;
+    ep.rivalId = null;
+    ep.order = null;
+    ep.troops = { ...ep.defTroops };
+    syncEnemyVisual(ep);
+    // Contracts and lord orders to hunt him lapse: he will not ride again.
+    contracts.active = contracts.active.filter((c) => !(c.type === 'bounty' && c.targetId === ep.id));
+    for (const q of places) {
+      if (q.offers && q.offers.length) q.offers = q.offers.filter((c) => !(c.type === 'bounty' && c.targetId === ep.id));
+    }
+    for (const ap of allyParties) {
+      if (ap.order && ap.order.type === 'attack' && ap.order.partyId === ep.id) ap.order = null;
+    }
+    // A king's death leaves a throne open: a captain of his realm is crowned in his place.
+    if (DIP_FACTIONS.includes(ep.faction) && crowns[ep.faction] && ep.charId === kingIdFor(ep.faction)) {
+      const oldTitle = crowns[ep.faction].title;
+      const rank = String(oldTitle).split(' ')[0] || 'King';
+      const rankOrder = { captain: 0, raider: 1 };
+      const pool = enemyParties.filter((e) => e.faction === ep.faction && e !== ep && !e.executed && !e.turned && rankOrder[e.role] != null);
+      pool.sort((a, b) => (rankOrder[a.role] - rankOrder[b.role]) || (warbandStrength(b) - warbandStrength(a)));
+      const heir = pool[0] || null;
+      if (heir) {
+        const bareName = String(heir.captain || heir.name).replace(/^(Captain|Lord|Lady|King|Queen|Sultan|Sultanah|Prince|Princess)\s+/i, '');
+        const newName = `${rank} ${bareName}`;
+        setCrown(ep.faction, { charId: heir.charId, name: newName, title: oldTitle });
+        heir.name = newName;
+        heir.captain = newName;
+        heir.role = 'lord';
+        heir.readyDay = Math.min(heir.readyDay || 0, day + 1);
+        syncEnemyVisual(heir);
+        return ` ${newName} is crowned ${oldTitle} and takes the throne.`;
+      }
+      return ` No lord of ${F.short} is left to take the crown.`;
+    }
+    return '';
+  }
+
   // Execute a captive rival leader in public before the crowd. He is gone for good: his
   // war band never rides again. Your lords are shaken (loyalty loss), and his kingdom and
   // its allies lose much favour with you.
@@ -6253,23 +6306,7 @@ export function createCampaign(opts = {}) {
     const name = captiveName(ep);
     army.captiveLords = army.captiveLords.filter((x) => x !== id);
     for (const q of places) if (dungeonOf(q).includes(id)) q.dungeon = dungeonOf(q).filter((x) => x !== id);
-    ep.executed = true;
-    ep.alive = false;
-    ep.state = 'gone';
-    ep.siegeDaysLeft = 0;
-    ep.targetId = null;
-    ep.aidId = null;
-    ep.order = null;
-    ep.troops = { ...ep.defTroops };
-    syncEnemyVisual(ep);
-    // Contracts and lord orders to hunt him lapse: he will not ride again.
-    contracts.active = contracts.active.filter((c) => !(c.type === 'bounty' && c.targetId === id));
-    for (const q of places) {
-      if (q.offers && q.offers.length) q.offers = q.offers.filter((c) => !(c.type === 'bounty' && c.targetId === id));
-    }
-    for (const ap of allyParties) {
-      if (ap.order && ap.order.type === 'attack' && ap.order.partyId === id) ap.order = null;
-    }
+    const heirNote = eliminateLeader(ep);
     const lordBits = [];
     for (const ap of [...allyParties]) {
       const L = lordLoyalty[ap.id];
@@ -6294,28 +6331,7 @@ export function createCampaign(opts = {}) {
     }
     if (allyBits.length) msg += ` The allies of ${F.short} condemn you: ${allyBits.join(', ')}.`;
     if (lordBits.length) msg += ` Your lords are shaken: ${lordBits.join(', ')}.`;
-    // A king's death leaves a throne open: a captain of his realm is crowned in his place.
-    if (DIP_FACTIONS.includes(ep.faction) && crowns[ep.faction] && ep.charId === kingIdFor(ep.faction)) {
-      const oldTitle = crowns[ep.faction].title;
-      const rank = String(oldTitle).split(' ')[0] || 'King';
-      const rankOrder = { captain: 0, raider: 1 };
-      const pool = enemyParties.filter((e) => e.faction === ep.faction && e !== ep && !e.executed && !e.turned && rankOrder[e.role] != null);
-      pool.sort((a, b) => (rankOrder[a.role] - rankOrder[b.role]) || (warbandStrength(b) - warbandStrength(a)));
-      const heir = pool[0] || null;
-      if (heir) {
-        const bareName = String(heir.captain || heir.name).replace(/^(Captain|Lord|Lady|King|Queen|Sultan|Sultanah|Prince|Princess)\s+/i, '');
-        const newName = `${rank} ${bareName}`;
-        setCrown(ep.faction, { charId: heir.charId, name: newName, title: oldTitle });
-        heir.name = newName;
-        heir.captain = newName;
-        heir.role = 'lord';
-        heir.readyDay = Math.min(heir.readyDay || 0, day + 1);
-        syncEnemyVisual(heir);
-        msg += ` ${newName} is crowned ${oldTitle} and takes the throne.`;
-      } else {
-        msg += ` No lord of ${F.short} is left to take the crown.`;
-      }
-    }
+    if (heirNote) msg += heirNote;
     msg = msg.trim();
     townSay(msg);
     showToast(msg);
@@ -6324,6 +6340,82 @@ export function createCampaign(opts = {}) {
     refreshPanels();
     updateLabelStates();
     return true;
+  }
+
+  // Chance that a rival leader dies from your own strike in battle (the rules, or a test
+  // helper override).
+  let slayChanceOverride = null;
+  function slayChance() {
+    return slayChanceOverride != null ? slayChanceOverride : SLAY_RULES.chance;
+  }
+
+  // Your own strike fells a rival lord, king or captain in a battle you win. There is a
+  // small chance he dies of the blow. It is the opposite of a public execution: the
+  // kingdom makes peace and pays you tribute while it recovers, your lords take heart,
+  // and the other kingdoms praise the deed. Returns null when he only yields.
+  function trySlayLeader(ep, info) {
+    if (!ep || ep.executed || ep.turned) return null;
+    if (!info || !info.leaderByPlayer) return null;
+    if (!DIP_FACTIONS.includes(ep.faction)) return null;
+    const d = dip[ep.faction];
+    if (!d || d.status === 'conquered') return null;
+    if (Math.random() >= slayChance()) return null;
+    const R = SLAY_RULES;
+    const F = FACTIONS[ep.faction] || fallbackFaction;
+    const name = captiveName(ep);
+    const heirNote = eliminateLeader(ep);
+    // He is dead, so he is not taken prisoner.
+    army.captiveLords = army.captiveLords.filter((x) => x !== ep.id);
+    for (const q of places) if (dungeonOf(q).includes(ep.id)) q.dungeon = dungeonOf(q).filter((x) => x !== ep.id);
+    // The war ends at once. Captives of that kingdom go home.
+    const wasWar = d.status === 'war';
+    let freed = [];
+    if (wasWar) {
+      d.status = 'peace';
+      d.sinceDay = day;
+      calmFactionParties(ep.faction);
+      clearHostileWork(ep.faction);
+      freed = releaseCaptivesOf(ep.faction);
+    }
+    // Tribute while the kingdom recovers; it keeps the peace during that time.
+    d.tributeDaysLeft = R.tributeDays;
+    d.tributePerDay = R.tributePerDay;
+    army.gold += R.tributeGold;
+    bumpRelation(ep.faction, R.favourGain);
+    const otherBits = [];
+    for (const o of DIP_FACTIONS) {
+      if (o === ep.faction) continue;
+      const od = dip[o];
+      if (!od || od.status === 'conquered') continue;
+      bumpRelation(o, R.otherFavourGain);
+      otherBits.push(`${FACTIONS[o].short} ${od.relation}`);
+    }
+    const lordBits = [];
+    for (const ap of [...allyParties]) {
+      const L = lordLoyalty[ap.id];
+      if (!L) continue;
+      const before = L.value;
+      const after = adjustLoyalty(ap.id, R.loyaltyGain);
+      lordBits.push(`${ap.name} ${before} → ${after}`);
+    }
+    const quest = wasWar ? noteProgress(null, null, 'peace') : [];
+    let text = `${name} dies of your blow!${heirNote}`;
+    if (wasWar) {
+      text += ` ${F.short} sues for peace and pays you ${R.tributeGold} gold in tribute.` +
+        (freed.length ? ` Released: ${freed.join(', ')}.` : '');
+    } else {
+      text += ` ${F.short} pays you ${R.tributeGold} gold in tribute.`;
+    }
+    text += ` ${F.short} will pay ${R.tributePerDay} gold a day for ${R.tributeDays} days while it recovers, and it will keep the peace while it recovers.`;
+    text += ` Favour with ${F.short} rises.`;
+    if (otherBits.length) text += ` The other kingdoms praise the deed: ${otherBits.join(', ')}.`;
+    if (lordBits.length) text += ` Your lords take heart: ${lordBits.join(', ')}.`;
+    if (quest.length) text += ` ${quest.join(' ')}`;
+    return {
+      name, text, faction: ep.faction, heirNote,
+      tribute: R.tributeGold, tributePerDay: R.tributePerDay, tributeDays: R.tributeDays,
+      lordBits, otherBits, freed,
+    };
   }
 
   // Move one chosen soldier from the party into the town garrison. You pick the branch
@@ -7050,6 +7142,7 @@ export function createCampaign(opts = {}) {
     if (d) {
       d.status = 'conquered';
       d.sinceDay = day;
+      d.tributeDaysLeft = 0;
     }
     const goneIds = new Set();
     for (const ep of enemyParties) {
@@ -7149,6 +7242,7 @@ export function createCampaign(opts = {}) {
     for (const f of DIP_FACTIONS) {
       const d = dip[f];
       if (!d || d.status !== 'peace') continue;
+      if (d.tributeDaysLeft > 0) continue; // a beaten kingdom keeps the peace while it recovers
       if (day < (d.sinceDay || 1) + R.kingRaidMinDays) continue;
       if (d.relation > R.kingRaidMaxFavour) continue;
       let chance = R.kingRaidChance;
@@ -7176,6 +7270,9 @@ export function createCampaign(opts = {}) {
       const aNeed = allianceNeedFor(f);
       html += `<div class="dip-rel">Leader: ${F.leader} · Favour: <b>${d.relation}</b> / ${R.maxRelation}` +
         (d.status === 'peace' || d.status === 'alliance' ? ` · since day ${d.sinceDay}` : '') + '</div>';
+      if (d.tributeDaysLeft > 0 && d.status !== 'conquered') {
+        html += `<div class="dip-rel">Pays tribute: <b>${d.tributePerDay} gold</b> a day · ${d.tributeDaysLeft} ${d.tributeDaysLeft === 1 ? 'day' : 'days'} left · keeps the peace while it recovers</div>`;
+      }
       const cs = court[f];
       const C = COURTS[f];
       if (C && cs) {
@@ -7299,21 +7396,8 @@ export function createCampaign(opts = {}) {
     updateLabelStates();
     return true;
   }
-  function doOfferPeace(faction) {
-    const d = dip[faction];
-    const F = FACTIONS[faction];
-    const R = DIPLOMACY_RULES;
-    if (!d || !F) return false;
-    if (d.status !== 'war') { diplomacySay(`You are not at war with ${F.short}.`); return false; }
-    const pNeed = peaceNeedFor(faction);
-    if (d.relation < pNeed) { diplomacySay(`${F.short} will not hear of peace yet. Raise their favour to ${pNeed}; it is ${d.relation} now.`); return false; }
-    if (army.gold < R.peaceTribute) { diplomacySay(`The tribute for peace is ${R.peaceTribute} gold. You have ${army.gold}.`); return false; }
-    army.gold -= R.peaceTribute;
-    d.status = 'peace';
-    d.sinceDay = day;
-    calmFactionParties(faction);
-    clearHostileWork(faction);
-    // Captive lords, captains and men of that kingdom go home.
+  // Captive lords and captains of a kingdom go home from your camp and dungeons.
+  function releaseCaptivesOf(faction) {
     const freed = [];
     for (const ep of enemyParties) {
       if (ep.faction !== faction) continue;
@@ -7333,6 +7417,24 @@ export function createCampaign(opts = {}) {
         ep.respawnDay = day + 1;
       }
     }
+    return freed;
+  }
+  function doOfferPeace(faction) {
+    const d = dip[faction];
+    const F = FACTIONS[faction];
+    const R = DIPLOMACY_RULES;
+    if (!d || !F) return false;
+    if (d.status !== 'war') { diplomacySay(`You are not at war with ${F.short}.`); return false; }
+    const pNeed = peaceNeedFor(faction);
+    if (d.relation < pNeed) { diplomacySay(`${F.short} will not hear of peace yet. Raise their favour to ${pNeed}; it is ${d.relation} now.`); return false; }
+    if (army.gold < R.peaceTribute) { diplomacySay(`The tribute for peace is ${R.peaceTribute} gold. You have ${army.gold}.`); return false; }
+    army.gold -= R.peaceTribute;
+    d.status = 'peace';
+    d.sinceDay = day;
+    calmFactionParties(faction);
+    clearHostileWork(faction);
+    // Captive lords, captains and men of that kingdom go home.
+    const freed = releaseCaptivesOf(faction);
     const quest = noteProgress(null, null, 'peace');
     const msg = `Peace with ${F.short}! The tribute of ${R.peaceTribute} gold is paid. Their war parties ride home and any siege is lifted.` +
       (freed.length ? ` Released: ${freed.join(', ')}.` : '') + (quest.length ? ` ${quest.join(' ')}` : '');
@@ -7412,6 +7514,7 @@ export function createCampaign(opts = {}) {
     }
     d.status = 'war';
     d.sinceDay = day;
+    d.tributeDaysLeft = 0; // a new war ends any tribute
     resetFinalePeace();
     d.relation = clamp(d.relation - (brokeAlliance ? 35 : 20) - (married && !wifeStays ? COURTSHIP_RULES.warBreakLoss : 0), R.minRelation, R.maxRelation);
     breakRivalAlliancesWith(faction);
@@ -8920,6 +9023,19 @@ export function createCampaign(opts = {}) {
       if (bits.length === 1) bits.push('no losses');
       return { label: 'The enemy', value: bits.join(' · ') };
     };
+    // Result-card rows for a rival leader slain by your own strike in battle.
+    const slayRows = (s) => {
+      const out = [{
+        label: 'Slain in battle',
+        value: `${s.name} dies of your strike · ${FACTIONS[s.faction].short} makes peace and pays ${s.tribute} gold`,
+      }, {
+        label: 'Tribute',
+        value: `${s.tributePerDay} gold a day for ${s.tributeDays} days while ${FACTIONS[s.faction].short} recovers`,
+      }];
+      if (s.lordBits.length) out.push({ label: 'Loyalty', value: s.lordBits.join(' · ') });
+      if (s.otherBits.length) out.push({ label: 'Favour', value: `Other kingdoms: ${s.otherBits.join(' · ')}` });
+      return out;
+    };
 
     const rows = [];
     let report = '';
@@ -8946,6 +9062,7 @@ export function createCampaign(opts = {}) {
         const prisoners = takePrisoners();
         const savedVillage = ep && ep.state === 'raid' ? byId.get(ep.raidId || ep.targetId) : null;
         let lordNote = '';
+        let slay = null;
         if (ep) {
           ep.alive = false;
           ep.state = 'dead';
@@ -8957,11 +9074,14 @@ export function createCampaign(opts = {}) {
           ep.plunder = 0;
           ep.lastRobDay = 0;
           ep.respawnDay = day + respawnWait(ep);
-          if (leader && !army.captiveLords.includes(ep.id)) {
+          syncEnemyVisual(ep);
+          slay = leader ? trySlayLeader(ep, info) : null;
+          if (slay) {
+            lordNote = ` ${slay.text}`;
+          } else if (leader && !army.captiveLords.includes(ep.id)) {
             army.captiveLords.push(ep.id);
             lordNote = ` ${captiveName(ep)} is your prisoner. Ransom him in one of your towns, imprison him in your capital, or he escapes in ${respawnWait(ep)} days.`;
           }
-          syncEnemyVisual(ep);
         }
         const done = ep ? noteProgress('bounty', ep.id, 'warband') : noteProgress(null, null, 'warband');
         const dipNote = ep && dip[ep.faction] ? bumpRelation(ep.faction, DIPLOMACY_RULES.warVictoryGain) : '';
@@ -8982,7 +9102,9 @@ export function createCampaign(opts = {}) {
         const compXp = companionBattleXp(enemySlain);
         if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
         if (ep && dip[ep.faction]) rows.push({ label: 'Diplomacy', value: `${FACTIONS[ep.faction].short}: ${dipLabel(dipStatus(ep.faction))} · favour ${dip[ep.faction].relation}` });
-        if (leader) {
+        if (slay) {
+          rows.push(...slayRows(slay));
+        } else if (leader) {
           rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
         }
       } else {
@@ -9176,6 +9298,7 @@ export function createCampaign(opts = {}) {
           addFood(FOOD_RULES.lootKind, food);
           addItem(good, goods);
           let lordNote = '';
+          let slay = null;
           if (ep) {
             ep.alive = false;
             ep.state = 'dead';
@@ -9183,11 +9306,14 @@ export function createCampaign(opts = {}) {
             ep.siegeDaysLeft = 0;
             ep.troops = { ...ep.defTroops };
             ep.respawnDay = day + respawnWait(ep);
-            if (leader && !army.captiveLords.includes(ep.id)) {
+            syncEnemyVisual(ep);
+            slay = leader ? trySlayLeader(ep, info) : null;
+            if (slay) {
+              lordNote = ` ${slay.text}`;
+            } else if (leader && !army.captiveLords.includes(ep.id)) {
               army.captiveLords.push(ep.id);
               lordNote = ` ${captiveName(ep)} is your prisoner. Ransom him in one of your towns, imprison him in your capital, or he escapes in ${respawnWait(ep)} days.`;
             }
-            syncEnemyVisual(ep);
           }
           const gn = c.garrisonLost > 0 ? ` ${c.garrisonLost} of the garrison fell.` : '';
           const aidNames = aidBefore.map((a) => a.w.name);
@@ -9211,7 +9337,8 @@ export function createCampaign(opts = {}) {
           rows.push(xp);
           const compXp = companionBattleXp(enemySlain);
           if (compXp.length) { rows.push({ label: 'Companions', value: compXp.join(' · ') }); report += ` Companions: ${compXp.join('; ')}.`; }
-          if (leader) rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
+          if (slay) rows.push(...slayRows(slay));
+          else if (leader) rows.push({ label: 'Prisoner', value: `${captiveName(leader)} · ransom ${ransomFor(leader.id)} gold, or imprison him in your capital; he escapes in ${respawnWait(leader)} days` });
           // The walls held: you are still in the town, ready for the next attack.
           atTown = p;
         } else {
@@ -10032,6 +10159,19 @@ export function createCampaign(opts = {}) {
     if (royalGold > 0) {
       army.gold += royalGold;
       parts.push(`Royal treasury +${royalGold} gold.`);
+    }
+    // Beaten kingdoms pay tribute each day while they recover.
+    for (const f of DIP_FACTIONS) {
+      const d = dip[f];
+      if (!d || d.tributeDaysLeft <= 0) continue;
+      if (d.status === 'conquered') { d.tributeDaysLeft = 0; continue; }
+      const pay = Math.max(0, Math.floor(d.tributePerDay || 0));
+      army.gold += pay;
+      d.tributeDaysLeft -= 1;
+      if (pay > 0) {
+        parts.push(`${FACTIONS[f].short} pays tribute: +${pay} gold` +
+          (d.tributeDaysLeft > 0 ? ` (${d.tributeDaysLeft} ${d.tributeDaysLeft === 1 ? 'day' : 'days'} left).` : ' (last day).'));
+      }
     }
     // 3. Garrisons grow slowly in owned settlements.
     for (const p of places) {
@@ -11290,6 +11430,11 @@ export function createCampaign(opts = {}) {
       refreshPanels();
       save();
       return L.value;
+    },
+    // Test helper: set the chance that a rival leader dies from your strike (null = rules chance).
+    setSlayChance: (v) => {
+      slayChanceOverride = typeof v === 'number' && isFinite(v) ? clamp(v, 0, 1) : null;
+      return slayChance();
     },
     train: doTrain,
     promote: doPromote,

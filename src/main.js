@@ -82,6 +82,7 @@ let kills = 0;
 // Cinder Host captain and morale. While the captain lives the host holds together.
 // When he falls the host breaks: soldiers start to run, and more run as their numbers drop.
 let redCaptain = null;
+let leaderByPlayer = false; // your own strike felled the enemy leader in this battle
 let redBroken = false;
 let redRouted = 0;
 let blueBroken = false;
@@ -1687,6 +1688,8 @@ function handleUnitDied(unit, killer, byPlayer) {
     spawnBlood(unit.pos.x, unit.pos.y + (unit.isMounted ? 1.6 : 1.1), unit.pos.z, 0, 0, 12);
     spawnBloodPool(unit.pos.x, unit.pos.z, unit.isMounted ? 1.3 : 1.05);
   }
+  // Your own strike fells the rival leader: the campaign may make that blow deadly.
+  if (unit === redCaptain && (byPlayer || (killer && killer.isPlayer))) leaderByPlayer = true;
   if (unit.team === 'red' && (byPlayer || (killer && killer.isPlayer)) && state === 'playing') {
     kills += 1;
     sfx.kill();
@@ -2670,7 +2673,7 @@ function battleSummary() {
   sent += reserveTotal(blueReserve);
   left += reserveTotal(blueReserve);
   enemiesLeft += reserveTotal(redReserve);
-  return { alliesSent: sent, alliesLeft: left, lost, enemiesTotal: redTotal, enemiesLeft, enemiesRouted: routed, playerDown };
+  return { alliesSent: sent, alliesLeft: left, lost, enemiesTotal: redTotal, enemiesLeft, enemiesRouted: routed, playerDown, leaderByPlayer };
 }
 
 function fillReport(rows) {
@@ -2828,6 +2831,7 @@ function resetRoundState() {
   alliesAtFall = 0;
   $('downed-note').classList.add('hidden');
   $('siege-note').classList.toggle('hidden', !siegeInfo);
+  leaderByPlayer = false;
   redBroken = false;
   redRouted = 0;
   blueBroken = false;
@@ -3793,8 +3797,10 @@ window.__ironfield = {
   get fleeing() {
     return units.filter((u) => u.alive && u.fleeing).length;
   },
-  slayCaptain() {
-    if (redCaptain && redCaptain.alive && state === 'playing') redCaptain.takeDamage(9999, player, ctx, { byPlayer: true });
+  slayCaptain(byPlayer = true) {
+    if (redCaptain && redCaptain.alive && state === 'playing') {
+      redCaptain.takeDamage(9999, byPlayer ? player : null, ctx, { byPlayer: !!byPlayer });
+    }
   },
   // Test helper: knocks out up to `n` soldiers of one team.
   slayTeam(team, n = 1) {
@@ -4112,6 +4118,9 @@ window.__ironfield = {
   },
   campaignSetLoyalty(id, value) {
     return campaign ? campaign.setLoyalty(id, value) : null;
+  },
+  campaignSetSlayChance(v) {
+    return campaign ? campaign.setSlayChance(v) : null;
   },
   campaignTurnLord(id) {
     return campaign ? campaign.turnLord(id) : false;
