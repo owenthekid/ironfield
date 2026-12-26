@@ -135,6 +135,7 @@ const CAM_HALF_X = ((MAP_X1 - MAP_X0) / 2) * S;
 const CAM_ZOOM_MAX = 3; // zoom 1 shows the whole map; zoomed in this far you see war parties clearly
 const PLAY_BOUNDS = { minX: (MAP_X0 + 30) * S, maxX: (MAP_X1 - 30) * S, minZ: (MAP_Z0 + 25) * S, maxZ: (MAP_Z1 - 25) * S };
 const DAY_LENGTH = 120; // seconds of travel for one full day
+const CAMPAIGN_SPEEDS = [1, 2, 4]; // the ×1, ×2 and ×4 speed buttons on the map
 const CHRONICLE_MAX_DAYS = 30; // days kept in the Summary panel
 // Food is bought by kind (see FOODS): cheap kinds spoil fast, costly kinds keep for weeks.
 const ENCOUNTER_RANGE = 3.6; // map units: warbands this close come to blows
@@ -1191,6 +1192,7 @@ export function createCampaign(opts = {}) {
   const $courierActions = $('courier-actions');
   const $courierStatus = $('courier-status');
   const $courierBtn = $('camp-courier-btn');
+  const speedBtns = Array.from(document.querySelectorAll('#camp-speed-btns button[data-speed]'));
   const $summaryPanel = $('summary-panel');
   const $summaryList = $('summary-list');
   const $summaryBtn = $('camp-clock');
@@ -1482,6 +1484,7 @@ export function createCampaign(opts = {}) {
   let lh = 0;
   let day = 1;
   let dayTime = 0.3;
+  let campSpeed = 1; // map speed: the ×1, ×2 and ×4 buttons make the day and travel go faster
   let dest = null;
   let atTown = null;
   let openPanelFor = null;
@@ -3643,6 +3646,7 @@ export function createCampaign(opts = {}) {
     clearSave();
     day = 1;
     dayTime = 0.3;
+    campSpeed = 1;
     army.gold = START.gold;
     resetFood();
     army.troops = { ...START.troops };
@@ -5296,6 +5300,21 @@ export function createCampaign(opts = {}) {
     el.textContent = text;
   }
 
+  // Speed buttons: ×1, ×2 and ×4 make the day, travel and every war party go faster.
+  function setCampSpeed(v) {
+    const n = Number(v);
+    campSpeed = CAMPAIGN_SPEEDS.includes(n) ? n : 1;
+    paintSpeedButtons();
+    return campSpeed;
+  }
+  function paintSpeedButtons() {
+    for (const b of speedBtns) {
+      const on = Number(b.dataset.speed) === campSpeed;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
   function updateHud() {
     setText($day, 'day', `Day ${day}`);
     setText($phase, 'phase', `${phaseName(dayTime)} · ${weatherRule().name}`);
@@ -5355,6 +5374,7 @@ export function createCampaign(opts = {}) {
     const zout = $('camp-zoom-out');
     if (zin) zin.disabled = camZoom >= CAM_ZOOM_MAX - 0.001;
     if (zout) zout.disabled = camZoom <= 1.001;
+    paintSpeedButtons();
   }
 
   function updateLabelStates() {
@@ -10495,10 +10515,13 @@ export function createCampaign(opts = {}) {
     if (ensureWeatherRegion()) showToast(weatherRule().line);
     if (encounterCooldown > 0) encounterCooldown = Math.max(0, encounterCooldown - dt);
 
+    // The speed buttons speed up the campaign clock and everything that moves on the map.
+    const simDt = dt * campSpeed;
+
     // Warbands ride the map and time passes even while the player stands still.
-    updateEnemyParties(dt);
-    updateAllyParties(dt);
-    updateCaravans(dt);
+    updateEnemyParties(simDt);
+    updateAllyParties(simDt);
+    updateCaravans(simDt);
     resolveRivalClashes();
     updateWarbandVisibility();
 
@@ -10520,7 +10543,7 @@ export function createCampaign(opts = {}) {
       const dx = target.x - party.x;
       const dz = target.z - party.z;
       const dist = Math.hypot(dx, dz);
-      const step = travelSpeed() * dt;
+      const step = travelSpeed() * simDt;
       const stopDist = target.town ? target.town.radius + 1.35 : (target.party ? ENCOUNTER_RANGE - 0.2 : 0);
       const remaining = dist - stopDist;
       const ux0 = dist > 0.001 ? dx / dist : 0;
@@ -10572,7 +10595,7 @@ export function createCampaign(opts = {}) {
         party.x += ux0 * step;
         party.z += uz0 * step;
         const wantYaw = Math.atan2(ux0, uz0);
-        party.yaw += clamp(wrapAngle(wantYaw - party.yaw), -5.5 * dt, 5.5 * dt);
+        party.yaw += clamp(wrapAngle(wantYaw - party.yaw), -5.5 * simDt, 5.5 * simDt);
         party.speed = travelSpeed();
       }
       party.onWater = boat.owned && inSeaWater(party.x, party.z);
@@ -10591,7 +10614,7 @@ export function createCampaign(opts = {}) {
       travelStepT = 0;
     }
 
-    advanceTime(dt);
+    advanceTime(simDt);
 
     // Clash on the map: a warband that hunts you, or one you chase down, starts a field battle.
     if (encounterCooldown <= 0 && !mapBlocked() && !party.onWater) {
@@ -10805,6 +10828,12 @@ export function createCampaign(opts = {}) {
   });
   const pauseBtn = $('camp-pause-btn');
   if (pauseBtn) pauseBtn.addEventListener('click', () => openPause());
+  for (const b of speedBtns) {
+    b.addEventListener('click', () => {
+      setCampSpeed(Number(b.dataset.speed));
+      sfxc('click');
+    });
+  }
   const campResumeBtn = $('camp-resume-btn');
   if (campResumeBtn) campResumeBtn.addEventListener('click', () => closePause());
   const campQuitBtn = $('camp-quit-btn');
@@ -11023,6 +11052,7 @@ export function createCampaign(opts = {}) {
     lettersMsg = '';
     summaryOpen = false;
     pausedOpen = false;
+    campSpeed = 1;
     const campPauseEl = $('camp-pause');
     if (campPauseEl) campPauseEl.classList.add('hidden');
     winOpen = false;
@@ -11373,6 +11403,8 @@ export function createCampaign(opts = {}) {
     openPause,
     closePause,
     togglePause,
+    setSpeed: setCampSpeed,
+    getSpeed: () => campSpeed,
     gift: doGift,
     offerPeace: doOfferPeace,
     offerAlliance: doOfferAlliance,

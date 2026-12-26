@@ -3966,6 +3966,12 @@ window.__ironfield = {
   campaignTogglePause() {
     return campaign ? campaign.togglePause() : false;
   },
+  campaignSetSpeed(v) {
+    return campaign ? campaign.setSpeed(v) : 1;
+  },
+  campaignGetSpeed() {
+    return campaign ? campaign.getSpeed() : 1;
+  },
   campaignOrderAttack(allyId, partyId) {
     return campaign ? campaign.orderAlly(allyId, null, partyId) : false;
   },

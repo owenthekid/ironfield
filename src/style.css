@@ -1352,6 +1352,7 @@ body.touch #camp-status, body.touch #camp-phase { font-size: 9px; letter-spacing
 body.touch #camp-topright { top: calc(var(--sat) + 8px); right: calc(var(--sar) + 10px); gap: 6px; }
 body.touch .camp-menu-btn { padding: 8px 14px; font-size: 13px; }
 body.touch .camp-menu-btn.zoom-btn { padding: 6px 11px; min-width: 34px; font-size: 17px; }
+body.touch .camp-menu-btn.speed-btn { padding: 7px 11px; min-width: 38px; font-size: 14px; }
 body.touch #camp-legend {
   left: calc(var(--sal) + 10px);
   bottom: calc(var(--sab) + 8px);
@@ -1749,11 +1750,22 @@ body.touch .camp-label.compact.enemy-label { padding: 2px 6px; }
 #camp-quit-btn { display: inline-block; margin-top: 14px; }
 #camp-zoom-btns { display: flex; gap: 8px; pointer-events: none; }
 #camp-zoom-btns .camp-menu-btn { pointer-events: auto; }
+#camp-speed-btns { display: flex; gap: 8px; pointer-events: none; }
+#camp-speed-btns .camp-menu-btn { pointer-events: auto; }
+.camp-menu-btn.speed-btn { padding: 7px 12px; min-width: 40px; font-size: 14px; letter-spacing: 0; line-height: 1; }
+.camp-menu-btn.speed-btn.on {
+  color: #1b140c;
+  background: linear-gradient(180deg, #f0cf85, #c8973f);
+  border-color: #f7dfa8;
+}
+.camp-menu-btn.speed-btn.on:hover:not(:disabled) { background: linear-gradient(180deg, #f7d996, #d3a24a); }
 @media (max-width: 1000px) {
   body #camp-topright { gap: 5px; right: calc(var(--sar) + 10px); }
   body .camp-menu-btn, body.touch .camp-menu-btn { padding: 6px 10px; font-size: 11px; letter-spacing: 1px; }
   body .camp-menu-btn.zoom-btn, body.touch .camp-menu-btn.zoom-btn { padding: 4px 8px; min-width: 28px; font-size: 15px; }
+  body .camp-menu-btn.speed-btn, body.touch .camp-menu-btn.speed-btn { padding: 5px 8px; min-width: 30px; font-size: 13px; }
   body #camp-zoom-btns { gap: 5px; }
+  body #camp-speed-btns { gap: 5px; }
   body #camp-clock, body.touch #camp-clock { left: calc(var(--sal) + 12px); top: calc(var(--sat) + 80px); transform: none; text-align: left; }
   body.touch #camp-clock { top: calc(var(--sat) + 64px); }
 }
