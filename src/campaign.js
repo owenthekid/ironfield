@@ -3055,6 +3055,7 @@ export function createCampaign(opts = {}) {
         v: SAVE_VERSION,
         day,
         dayTime,
+        speed: campSpeed,
         weather: { kind: weather.kind, region: weather.region },
         mapSpread: S,
         party: { x: party.x, z: party.z, yaw: party.yaw },
@@ -3150,6 +3151,8 @@ export function createCampaign(opts = {}) {
     if (!data || data.v !== SAVE_VERSION) return false;
     day = Math.max(1, data.day || 1);
     dayTime = typeof data.dayTime === 'number' ? data.dayTime : 0.3;
+    // Saved map speed. Older saves have none, so they start at normal speed.
+    campSpeed = CAMPAIGN_SPEEDS.includes(Number(data.speed)) ? Number(data.speed) : 1;
     // Saves from before the wider map have old positions. Stretch them to the new land.
     const coordScale = data.mapSpread ? S / data.mapSpread : S;
     // Diplomacy. Older saves have none, so they start at peace with the rival kingdoms.
@@ -11052,7 +11055,6 @@ export function createCampaign(opts = {}) {
     lettersMsg = '';
     summaryOpen = false;
     pausedOpen = false;
-    campSpeed = 1;
     const campPauseEl = $('camp-pause');
     if (campPauseEl) campPauseEl.classList.add('hidden');
     winOpen = false;
