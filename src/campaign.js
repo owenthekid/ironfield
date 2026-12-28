@@ -1192,6 +1192,10 @@ export function createCampaign(opts = {}) {
   const $courierActions = $('courier-actions');
   const $courierStatus = $('courier-status');
   const $courierBtn = $('camp-courier-btn');
+  const $realmPanel = $('realm-panel');
+  const $realmInfo = $('realm-info');
+  const $realmList = $('realm-list');
+  const $realmStatus = $('realm-status');
   const speedBtns = Array.from(document.querySelectorAll('#camp-speed-btns button[data-speed]'));
   const $summaryPanel = $('summary-panel');
   const $summaryList = $('summary-list');
@@ -1948,6 +1952,9 @@ export function createCampaign(opts = {}) {
   let lettersTab = 'inbox'; // 'inbox' | 'write' | 'sent'
   let lettersTo = null; // character id while you write to him or her
   let lettersMsg = '';
+  // The realm panel: a list of all your lands and the lords you can award them to.
+  let realmOpen = false;
+  let realmMsg = '';
   function resetLetters() {
     letters.seq = 0;
     letters.items = [];
@@ -2297,7 +2304,7 @@ export function createCampaign(opts = {}) {
     };
   }
   function mapBlocked() {
-    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen || pausedOpen || talk.open;
+    return !!openPanelFor || partyOpen || ordersFor || diplomacyOpen || lettersOpen || summaryOpen || realmOpen || winOpen || defeatOpen || pausedOpen || talk.open;
   }
 
   // ---------- Settlement, enemy and save helpers
@@ -3728,7 +3735,10 @@ export function createCampaign(opts = {}) {
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
     $summaryPanel.classList.add('hidden');
+    $realmPanel.classList.add('hidden');
     summaryOpen = false;
+    realmOpen = false;
+    realmMsg = '';
     camZoom = 1;
     camFocus.x = MAP_CENTER.x;
     camFocus.z = MAP_CENTER.z;
@@ -3788,7 +3798,10 @@ export function createCampaign(opts = {}) {
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
     $summaryPanel.classList.add('hidden');
+    $realmPanel.classList.add('hidden');
     summaryOpen = false;
+    realmOpen = false;
+    realmMsg = '';
     lettersOpen = false;
     lettersMsg = '';
     openPanelFor = null;
@@ -6640,6 +6653,7 @@ export function createCampaign(opts = {}) {
     if (diplomacyOpen) renderDiplomacyPanel();
     if (lettersOpen) renderCourierPanel();
     if (summaryOpen) renderSummaryPanel();
+    if (realmOpen) renderRealmPanel();
     if (talk.open) renderTalkPanel();
   }
 
@@ -6673,7 +6687,7 @@ export function createCampaign(opts = {}) {
     $summaryList.innerHTML = html;
   }
   function openSummary() {
-    if (!active || pausedOpen || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || lettersOpen) return false;
+    if (!active || pausedOpen || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || lettersOpen || realmOpen) return false;
     summaryOpen = true;
     summaryUnread = 0;
     sfxc('page');
@@ -6692,7 +6706,7 @@ export function createCampaign(opts = {}) {
 
   // Pause on the map: time and war parties stop until you resume.
   function openPause() {
-    if (!active || openPanelFor || ordersFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen || pausedOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || realmOpen || winOpen || defeatOpen || pausedOpen) return false;
     pausedOpen = true;
     sfxc('page');
     const el = $('camp-pause');
@@ -6714,7 +6728,7 @@ export function createCampaign(opts = {}) {
   }
 
   function openParty() {
-    if (!active || pausedOpen || openPanelFor || ordersFor || diplomacyOpen || lettersOpen || summaryOpen) return;
+    if (!active || pausedOpen || openPanelFor || ordersFor || diplomacyOpen || lettersOpen || summaryOpen || realmOpen) return;
     partyOpen = true;
     sfxc('page');
     $partyPanel.classList.remove('hidden');
@@ -6793,7 +6807,7 @@ export function createCampaign(opts = {}) {
   }
 
   function openOrders(ap) {
-    if (!active || openPanelFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || !ap) return false;
+    if (!active || openPanelFor || partyOpen || diplomacyOpen || lettersOpen || summaryOpen || realmOpen || !ap) return false;
     ordersFor = ap;
     ordersMsg = '';
     sfxc('page');
@@ -7379,7 +7393,7 @@ export function createCampaign(opts = {}) {
     if ($diplomacyStatus) $diplomacyStatus.textContent = diplomacyMsg;
   }
   function openDiplomacy() {
-    if (!active || openPanelFor || ordersFor || partyOpen || lettersOpen || summaryOpen || winOpen || defeatOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || lettersOpen || summaryOpen || realmOpen || winOpen || defeatOpen) return false;
     diplomacyOpen = true;
     diplomacyMsg = '';
     sfxc('page');
@@ -8467,6 +8481,28 @@ export function createCampaign(opts = {}) {
         body: `${C.name} reads your letter and is pleased. He will swear an alliance with the Grey. Bring the tribute of ${DIPLOMACY_RULES.allianceTribute} gold and our hosts will stand together.`,
       };
     }
+    if (l.topic === 'fief') {
+      // The lord has read your grant. He answers from the road, and his reply rides back.
+      const p = l.placeId ? byId.get(l.placeId) : null;
+      const ap = allyParties.find((a) => a.id === l.to) || null;
+      const name = ap ? ap.name : C.name;
+      const loyal = ap ? loyaltyOf(ap.id) : 0;
+      const men = ap ? enemyTotal(ap) : 0;
+      const subject = p ? `Your grant of ${p.name}` : 'Your grant';
+      let body;
+      if (p && p.lord === l.to && p.owner === PLAYER_FACTION) {
+        const fiefs = ap ? fiefsOf(ap.id) : [];
+        const more = fiefs.length > 1 ? ` With it I now hold ${fiefs.map((f) => f.name).join(', ')} for the Grey.` : '';
+        body = `My king,\n\nYour letter reached me on the road. I have taken ${p.name} into my keeping: its rents and its watch are mine now, and I will answer for them.${more} My host numbers ${men} men and my loyalty is ${loyal} in 100.\n\nYours in service,\n${name}`;
+      } else if (p && p.owner === PLAYER_FACTION) {
+        body = `My king,\n\nYour letter reached me on the road. ${p.name} has passed back into your own hands, so there is no land for me to take into my keeping. I will ride with my host until you call on me again.\n\nYours in service,\n${name}`;
+      } else if (p) {
+        body = `My king,\n\nYour letter reached me on the road. ${p.name} has passed out of the Grey's hands, so there is no land for me to hold. I will ride with my host until you win it back.\n\nYours in service,\n${name}`;
+      } else {
+        body = `My king,\n\nYour letter reached me. I will hold the land well and answer for its rents and its watch. My loyalty is ${loyal} in 100, and my host numbers ${men} men.\n\nYours in service,\n${name}`;
+      }
+      return { ...reply, kind: 'fief-reply', subject, body };
+    }
     return null;
   }
 
@@ -8723,7 +8759,7 @@ export function createCampaign(opts = {}) {
     return changed;
   }
   function openCourier() {
-    if (!active || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || summaryOpen) return false;
+    if (!active || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || summaryOpen || realmOpen) return false;
     lettersOpen = true;
     lettersTab = 'inbox';
     lettersTo = null;
@@ -9903,41 +9939,183 @@ export function createCampaign(opts = {}) {
     updateHud();
     return true;
   }
+  // A letter to a lord to tell him that a land is his. It rides by courier like any
+  // other letter, and the lord's reply comes back the next day.
+  function queueFiefLetter(p, ap, old = null) {
+    if (!letterChar(ap.id)) return null;
+    const what = p.kind === 'town' ? (p.capital ? 'capital' : 'city') : 'village';
+    const head = `To ${ap.name},\n\n`;
+    const from = old
+      ? `Know that ${p.name} passes from ${old.name} into your keeping. `
+      : `Know that I have granted you ${p.name}. `;
+    const body = `${head}${from}The ${what} is yours to rule, to tax and to defend. Its people look to you now, and I look to you to keep them safe and their fields worked.\n\nHold it well. See that its rents reach your hall and its watch fires stay lit. I will ride by when I can.\n\n${PLAYER_SIGN}`;
+    return addLetter({
+      from: 'player', to: ap.id, sentDay: day, arriveDay: day + LETTER_RULES.travelDays,
+      kind: 'outgoing', topic: 'fief', placeId: p.id,
+      subject: `The grant of ${p.name}`, body,
+      faction: PLAYER_FACTION, arrived: false, delivered: true, read: true,
+    });
+  }
+  // Give a land you own to one of your lords. If another lord held it, he loses it and
+  // his loyalty falls. The new holder gains loyalty, and a letter tells him of the grant.
+  function awardPlace(p, ap) {
+    const L = LORD_LOYALTY_RULES;
+    const old = lordOf(p);
+    if (old && old.id === ap.id) return { ok: false, msg: `${ap.name} already holds ${p.name}.` };
+    let oldLv = null;
+    if (old) oldLv = adjustLoyalty(old.id, -L.revokeLoss);
+    p.lord = ap.id;
+    const lv = adjustLoyalty(ap.id, L.grantGain);
+    const letter = queueFiefLetter(p, ap, old);
+    let msg = old
+      ? `${p.name} passes from ${old.name} to ${ap.name}, his to tax and care for.`
+      : `${p.name} is granted to ${ap.name}. It is his to tax and care for.`;
+    if (oldLv != null) msg += ` ${old.name}'s loyalty falls to ${oldLv}/100.`;
+    if (lv != null) msg += ` ${ap.name}'s loyalty rises to ${lv}/100.`;
+    if (letter) msg += ` A letter rides to ${ap.name} to tell him of it.`;
+    return { ok: true, msg, old, lv };
+  }
+  // Take a granted land back into your own hands. Returns the message for the player.
+  function revokePlace(p) {
+    const L = LORD_LOYALTY_RULES;
+    const old = lordOf(p);
+    p.lord = null;
+    const lv = old ? adjustLoyalty(old.id, -L.revokeLoss) : null;
+    let msg = `${p.name} is taken back into your own hands${old ? ` from ${old.name}` : ''}.`;
+    if (lv != null) {
+      msg += ` His loyalty falls to ${lv}/100`;
+      msg += lv <= L.leaveAt ? ' — he will leave your service unless you win him back.'
+        : lv < L.lowLoyalty ? ' — he is sullen and will take no risks on his own.'
+          : lv < L.start ? ' — he is cool toward you.' : '.';
+    }
+    return msg;
+  }
   // Grant any settlement you own, village or city, to a lord, or take it back. A granted
   // fief is his to tax and care for; in return his war party grows a little each day.
   function doGrantVillage(placeId, lordId) {
     const p = byId.get(placeId);
     const ap = allyParties.find((a) => a.id === lordId);
     if (!p || p.owner !== PLAYER_FACTION || !ap) return false;
-    p.lord = lordId;
-    const lv = adjustLoyalty(lordId, LORD_LOYALTY_RULES.grantGain);
-    const msg = `${p.name} is granted to ${ap.name}. It is his to tax and care for.${lv != null ? ` His loyalty rises to ${lv}/100.` : ''}`;
+    const res = awardPlace(p, ap);
+    if (!res.ok) {
+      if (openPanelFor === p) townSay(res.msg);
+      else showToast(res.msg);
+      return false;
+    }
     sfxc('good');
-    if (openPanelFor === p) townSay(msg);
-    else showToast(msg);
+    if (openPanelFor === p) townSay(res.msg);
+    else showToast(res.msg);
     save();
     renderTownPanel();
     updateHud();
+    if (realmOpen) renderRealmPanel();
     return true;
   }
   function doRevokeVillage(placeId) {
     const p = byId.get(placeId);
     if (!p || !p.lord || p.owner !== PLAYER_FACTION) return false;
-    const old = lordOf(p);
-    p.lord = null;
-    const lv = old ? adjustLoyalty(old.id, -LORD_LOYALTY_RULES.revokeLoss) : null;
-    let msg = `${p.name} is taken back into your own hands${old ? ` from ${old.name}` : ''}.`;
-    if (lv != null) {
-      msg += ` His loyalty falls to ${lv}/100`;
-      msg += lv <= LORD_LOYALTY_RULES.leaveAt ? ' — he will leave your service unless you win him back.'
-        : lv < LORD_LOYALTY_RULES.lowLoyalty ? ' — he is sullen and will take no risks on his own.'
-          : lv < LORD_LOYALTY_RULES.start ? ' — he is cool toward you.' : '.';
-    }
+    const msg = revokePlace(p);
     sfxc('click');
     if (openPanelFor === p) townSay(msg);
     else showToast(msg);
     save();
     renderTownPanel();
+    updateHud();
+    if (realmOpen) renderRealmPanel();
+    return true;
+  }
+
+  // ---------------------------------------------------------- Realm panel
+  // One list of every land the Grey holds: village, city or capital. You can award a
+  // land to one of your lords from here, or take it back. Each award sends him a letter.
+  function renderRealmPanel() {
+    if (!$realmList) return;
+    const L = LORD_LOYALTY_RULES;
+    const lands = places.filter((p) => p.owner === PLAYER_FACTION);
+    const mine = lands.filter((p) => !p.lord).length;
+    const granted = lands.length - mine;
+    if ($realmInfo) {
+      $realmInfo.textContent = `The Grey holds ${lands.length} ${lands.length === 1 ? 'land' : 'lands'}: ${mine} in your own hands and ${granted} granted to your lords. Award a land to a lord and a letter goes to him by courier; his loyalty rises by ${L.grantGain}.`;
+    }
+    let html = '<div class="realm-lords">';
+    for (const ap of allyParties) {
+      const fiefs = fiefsOf(ap.id).length;
+      html += `<span class="realm-lord"><b>${escHtml(ap.name)}</b> · loyalty ${loyaltyOf(ap.id)}/100 · ${fiefs} ${fiefs === 1 ? 'fief' : 'fiefs'}</span>`;
+    }
+    html += '</div>';
+    if (!lands.length) {
+      html += '<div class="town-note">You hold no lands.</div>';
+    } else {
+      const rank = (p) => (p.kind === 'village' ? 0 : p.capital ? 2 : 1);
+      const sorted = lands.slice().sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+      for (const p of sorted) {
+        const holder = lordOf(p);
+        const what = p.kind === 'town' ? (p.capital ? 'Capital' : 'City') : 'Village';
+        const tax = SETTLEMENT_RULES[p.kind].tax;
+        html += '<div class="dip-card realm-card">';
+        html += `<div class="letter-head"><span class="dip-name">${escHtml(p.name)}</span><span class="dip-badge ${holder ? 'alliance' : 'peace'}">${holder ? escHtml(holder.name) : 'Your land'}</span></div>`;
+        html += `<div class="letter-meta">${what} · tax ${tax} gold a day · ${holder ? `goes to ${escHtml(holder.name)}` : 'goes to you'}</div>`;
+        html += '<div class="town-row">';
+        if (holder) {
+          html += `<button class="act-btn" type="button" data-realm="revoke" data-place="${p.id}">Take back ${escHtml(p.name)} <em>loyalty −${L.revokeLoss}</em></button>`;
+        }
+        for (const ap of allyParties) {
+          const holds = !!holder && holder.id === ap.id;
+          const loyal = loyaltyOf(ap.id);
+          const next = Math.min(L.max, loyal + L.grantGain);
+          html += `<button class="act-btn" type="button" data-realm="award" data-place="${p.id}" data-lord="${ap.id}"${holds ? ' disabled' : ''}>Award to ${escHtml(ap.name)} <em>${holds ? 'holds it' : `loyalty ${loyal} → ${next}`}</em></button>`;
+        }
+        html += '</div></div>';
+      }
+    }
+    $realmList.innerHTML = html;
+    if ($realmStatus) $realmStatus.textContent = realmMsg;
+  }
+  function openRealm() {
+    if (!active || pausedOpen || openPanelFor || ordersFor || partyOpen || winOpen || defeatOpen || diplomacyOpen || lettersOpen || summaryOpen || talk.open) return false;
+    realmOpen = true;
+    realmMsg = '';
+    sfxc('page');
+    $realmPanel.classList.remove('hidden');
+    renderRealmPanel();
+    updateHud();
+    return true;
+  }
+  function closeRealm() {
+    if (!realmOpen) return false;
+    realmOpen = false;
+    realmMsg = '';
+    sfxc('click');
+    $realmPanel.classList.add('hidden');
+    updateHud();
+    return true;
+  }
+  function doRealmAward(placeId, lordId) {
+    const p = byId.get(placeId);
+    const ap = allyParties.find((a) => a.id === lordId);
+    if (!p || p.owner !== PLAYER_FACTION || !ap) return false;
+    const res = awardPlace(p, ap);
+    realmMsg = res.msg;
+    if (res.ok) {
+      sfxc('good');
+      showToast(res.msg);
+      save();
+    }
+    renderRealmPanel();
+    if (openPanelFor) renderTownPanel();
+    updateHud();
+    return res.ok;
+  }
+  function doRealmRevoke(placeId) {
+    const p = byId.get(placeId);
+    if (!p || !p.lord || p.owner !== PLAYER_FACTION) return false;
+    const msg = revokePlace(p);
+    realmMsg = msg;
+    sfxc('click');
+    showToast(msg);
+    save();
+    renderRealmPanel();
+    if (openPanelFor) renderTownPanel();
     updateHud();
     return true;
   }
@@ -10849,6 +11027,16 @@ export function createCampaign(opts = {}) {
   $('diplomacy-close-btn').addEventListener('click', () => closeDiplomacy());
   if ($courierBtn) $courierBtn.addEventListener('click', () => openCourier());
   $('courier-close-btn').addEventListener('click', () => closeCourier());
+  $('camp-realm-btn').addEventListener('click', () => openRealm());
+  $('realm-close-btn').addEventListener('click', () => closeRealm());
+  if ($realmList) {
+    $realmList.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-realm]');
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.realm === 'award') doRealmAward(btn.dataset.place, btn.dataset.lord);
+      else if (btn.dataset.realm === 'revoke') doRealmRevoke(btn.dataset.place);
+    });
+  }
   if ($summaryBtn) $summaryBtn.addEventListener('click', () => openSummary());
   $('summary-close-btn').addEventListener('click', () => closeSummary());
   $courierActions.addEventListener('click', (e) => {
@@ -10977,6 +11165,9 @@ export function createCampaign(opts = {}) {
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
     $summaryPanel.classList.add('hidden');
+    $realmPanel.classList.add('hidden');
+    realmOpen = false;
+    realmMsg = '';
     const talkElIn = $('talk-panel');
     if (talkElIn) talkElIn.classList.add('hidden');
     showTalkModel(null);
@@ -11035,6 +11226,9 @@ export function createCampaign(opts = {}) {
     $diplomacyPanel.classList.add('hidden');
     $courierPanel.classList.add('hidden');
     $summaryPanel.classList.add('hidden');
+    $realmPanel.classList.add('hidden');
+    realmOpen = false;
+    realmMsg = '';
     const talkElOut = $('talk-panel');
     if (talkElOut) talkElOut.classList.add('hidden');
     showTalkModel(null);
@@ -11070,6 +11264,7 @@ export function createCampaign(opts = {}) {
     if (closeParty()) return true;
     if (closeOrders()) return true;
     if (closeSummary()) return true;
+    if (closeRealm()) return true;
     if (closeCourier()) return true;
     if (closeDiplomacy()) return true;
     if (closeTown()) return true;
@@ -11253,6 +11448,7 @@ export function createCampaign(opts = {}) {
       siege: siegeOp ? { ...siegeOp, name: SIEGE_METHODS[siegeOp.method].name } : null,
       smallEvents: { lastDay: lastSmallEventDay, aidCall: aidCall ? { ...aidCall } : null },
       diplomacyOpen,
+      realmOpen,
       enemies: enemyParties.map((ep) => ({
         id: ep.id,
         name: ep.name,
@@ -11415,6 +11611,10 @@ export function createCampaign(opts = {}) {
     proposeMarriage: doProposeMarriage,
     openCourier,
     closeCourier,
+    openRealm,
+    closeRealm,
+    awardLand: doRealmAward,
+    revokeLand: doRealmRevoke,
     sendLetter: doSendLetter,
     answerLetter: doAnswerLetter,
     letterTopics: topicsFor,

@@ -4008,6 +4008,15 @@ window.__ironfield = {
   campaignOpenCourier() {
     return campaign ? campaign.openCourier() : false;
   },
+  campaignOpenRealm() {
+    return campaign ? campaign.openRealm() : false;
+  },
+  campaignCloseRealm() {
+    return campaign ? campaign.closeRealm() : false;
+  },
+  campaignAwardLand(placeId, lordId) {
+    return campaign ? campaign.awardLand(placeId, lordId) : false;
+  },
   campaignCloseCourier() {
     return campaign ? campaign.closeCourier() : false;
   },
