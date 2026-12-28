@@ -16,7 +16,7 @@ import {
   WEATHER_RULES, WEATHER_BY_LAND, WEATHER_CHANGE_CHANCE, PHASE_SIGHT,
   TRADE_RULES, TRADE_GOOD_MUL, CARAVAN_RULES, PROJECT_RULES, PROJECT_ORDER, RIVAL_EVENT_RULES,
   COMPANION_RULES, COMPANIONS, LORD_LOYALTY_RULES, EXECUTION_RULES, SLAY_RULES, SMALL_EVENT_RULES,
-  OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES,
+  OUTLAW_PARTIES, OUTLAW_RULES, BOAT_RULES, WAR_FLEET_RULES,
 } from './campaignData.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1139,6 +1139,41 @@ export function createCampaign(opts = {}) {
     boatModel.visible = false;
     scene.add(boatModel);
   }
+  // A small boat in the kingdom's colours, shown when a war party sails the eastern sea.
+  function warbandBoatModel(w) {
+    if (w._boat) return w._boat;
+    const F = FACTIONS[w.faction] || fallbackFaction;
+    const g = new THREE.Group();
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2c });
+    const trimMat = new THREE.MeshLambertMaterial({ color: 0xc4a36a });
+    const sailMat = new THREE.MeshLambertMaterial({ color: 0xf2ece0, side: THREE.DoubleSide });
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 4.0), hullMat);
+    hull.position.y = 0.31;
+    g.add(hull);
+    const bow = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.5, 4), hullMat);
+    bow.rotation.x = Math.PI / 2;
+    bow.rotation.z = Math.PI / 4;
+    bow.position.set(0, 0.31, 2.55);
+    bow.scale.set(1.2, 1, 0.62);
+    g.add(bow);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 3.2), trimMat);
+    deck.position.y = 0.64;
+    g.add(deck);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.2, 8), hullMat);
+    mast.position.set(0, 2.2, -0.1);
+    g.add(mast);
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), sailMat);
+    sail.position.set(0, 2.35, 0.02);
+    g.add(sail);
+    const mark = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.06), new THREE.MeshLambertMaterial({ color: new THREE.Color(F.color) }));
+    mark.position.set(0, 2.4, 0.05);
+    g.add(mark);
+    g.scale.setScalar(2.0);
+    g.visible = false;
+    scene.add(g);
+    w._boat = g;
+    return g;
+  }
   const partyColor = new THREE.Color(fallbackFaction.color);
   const partyRing = new THREE.Mesh(
     new THREE.RingGeometry(1.7, 2.15, 32),
@@ -1542,6 +1577,12 @@ export function createCampaign(opts = {}) {
   // Boat built by a shipwright in a port town. With a boat the party can cross the sea.
   const boat = { owned: false, order: null }; // order: { portId, readyDay }
   let boatWarned = false;
+  // War fleets for the rival kingdoms and for the Grey's lords. Each entry is
+  // { orderDay, readyDay, portId, saidReady } while boats are building or ready.
+  const fleets = {};
+  function resetFleets() {
+    for (const k of Object.keys(fleets)) delete fleets[k];
+  }
   let questsDone = []; // ids of royal quests already paid out
   const contracts = { active: [], seq: 0 }; // town contracts you have accepted
   // Diplomacy with the rival kingdoms. Each one is at war, at peace or allied with the
@@ -2590,6 +2631,83 @@ export function createCampaign(opts = {}) {
   function factionHome(faction) {
     return places.find((p) => p.capital && p.owner === faction) || places.find((p) => p.owner === faction) || null;
   }
+  // ---------- War fleets across the eastern sea
+  // A kingdom at war with a foe on the far shore sets its shipwrights to build boats at a
+  // port town. Once the boats are ready its war parties and your lords can sail across.
+  function portOf(faction) {
+    const owned = places.find((p) => p.port && p.owner === faction);
+    if (owned) return owned;
+    return places.find((p) => p.port && p.id === WAR_FLEET_RULES.fallbackPort) || places.find((p) => p.port) || null;
+  }
+  function fleetReady(faction) {
+    const f = fleets[faction];
+    return !!(f && f.readyDay && day >= f.readyDay);
+  }
+  function fleetBuilding(faction) {
+    const f = fleets[faction];
+    return !!(f && f.readyDay && day < f.readyDay);
+  }
+  function canSailWarband(w) {
+    return !!w && w.role !== 'outlaw' && fleetReady(w.faction);
+  }
+  // A warband reaches a point overland on its own shore, or across the sea by boat.
+  function canReachPoint(w, x, z) {
+    return sameLand(w.x, w.z, x, z) || canSailWarband(w);
+  }
+  // Two warbands meet only on the same shore, or both on the water.
+  function partiesMeet(a, b) {
+    const aw = inSeaWater(a.x, a.z);
+    const bw = inSeaWater(b.x, b.z);
+    return aw || bw ? aw && bw : sameLand(a.x, a.z, b.x, b.z);
+  }
+  // A kingdom needs boats when it is at war with a kingdom that holds land across the sea.
+  function factionNeedsFleet(faction) {
+    const home = factionHome(faction);
+    if (!home) return false;
+    const homeIsle = onIsland(home.x, home.z);
+    for (const q of places) {
+      if (q.owner === faction || !factionsAtWar(faction, q.owner)) continue;
+      if (onIsland(q.x, q.z) !== homeIsle) return true;
+    }
+    return false;
+  }
+  function fleetMessage(faction, ready) {
+    const F = FACTIONS[faction] || fallbackFaction;
+    const f = fleets[faction];
+    const port = f && f.portId ? byId.get(f.portId) : null;
+    const place = port ? port.name : 'a harbour';
+    const days = WAR_FLEET_RULES.buildDays;
+    const dayWord = `${days} ${days === 1 ? 'day' : 'days'}`;
+    if (faction === PLAYER_FACTION) {
+      return ready
+        ? `Your lords' boats are ready at ${place}! They can now cross the eastern sea.`
+        : `Your shipwrights lay down boats at ${place} for your lords. They will be ready in ${dayWord}.`;
+    }
+    return ready
+      ? `${F.short}'s boats are ready at ${place}! Its war parties can now cross the eastern sea.`
+      : `${F.short} lays down boats at ${place}. Its war parties will cross the eastern sea in ${dayWord}.`;
+  }
+  // Start building boats for any kingdom at war across the sea, and announce finished boats.
+  function updateFleets() {
+    const notes = [];
+    for (const faction of [PLAYER_FACTION, ...DIP_FACTIONS]) {
+      if (faction !== PLAYER_FACTION && dipStatus(faction) === 'conquered') continue;
+      const f = fleets[faction];
+      if (!f) {
+        if (!factionNeedsFleet(faction)) continue;
+        if (!warbands().some((w) => w.faction === faction && w.role !== 'outlaw')) continue;
+        const port = portOf(faction);
+        fleets[faction] = { orderDay: day, readyDay: day + WAR_FLEET_RULES.buildDays, portId: port ? port.id : null, saidReady: false };
+        notes.push(fleetMessage(faction, false));
+        continue;
+      }
+      if (!f.saidReady && day >= f.readyDay) {
+        f.saidReady = true;
+        notes.push(fleetMessage(faction, true));
+      }
+    }
+    return notes;
+  }
   // The trade good of a kingdom's villages and war parties.
   function factionGood(faction) {
     const F = FACTIONS[faction];
@@ -2617,11 +2735,11 @@ export function createCampaign(opts = {}) {
   // Where a rival lord marches: first to take back his own capital, then Grey City,
   // then any other town you hold. With no town of yours left he raids your villages.
   function lordTarget(ep) {
-    const mineTowns = places.filter((p) => p.kind === 'town' && p.owner === PLAYER_FACTION && sameLand(ep.x, ep.z, p.x, p.z));
+    const mineTowns = places.filter((p) => p.kind === 'town' && p.owner === PLAYER_FACTION && canReachPoint(ep, p.x, p.z));
     const own = mineTowns.find((p) => p.faction === ep.faction);
     if (own) return own;
     const gc = greyCity();
-    if (gc && gc.owner === PLAYER_FACTION) return gc;
+    if (gc && gc.owner === PLAYER_FACTION && canReachPoint(ep, gc.x, gc.z)) return gc;
     return mineTowns[0] || null;
   }
   // Push the party away from a warband after a lost fight, so the next clash is not instant.
@@ -2675,6 +2793,10 @@ export function createCampaign(opts = {}) {
     if (!w) return;
     scene.remove(w.model.root);
     scene.remove(w.ring);
+    if (w._boat) {
+      scene.remove(w._boat);
+      w._boat = null;
+    }
     if (w.labelEl && w.labelEl.parentNode) w.labelEl.parentNode.removeChild(w.labelEl);
   }
   // A newly turned captain rides as a lord of the Grey: he gets a new lord's name and host.
@@ -2846,8 +2968,15 @@ export function createCampaign(opts = {}) {
   }
   function syncEnemyVisual(ep) {
     const show = ep.alive && (ep.ally || ep.seen !== false);
-    ep.model.root.visible = show;
-    ep.ring.visible = show;
+    const atSea = show && inSeaWater(ep.x, ep.z);
+    ep.model.root.visible = show && !atSea;
+    ep.ring.visible = show && !atSea;
+    const boat = atSea ? warbandBoatModel(ep) : ep._boat;
+    if (boat) boat.visible = atSea;
+    if (atSea) {
+      boat.position.set(ep.x, 0.1, ep.z);
+      boat.rotation.y = ep.yaw;
+    }
     // A war party of a kingdom at peace sits at home: show it as a neutral party.
     ep.labelEl.classList.toggle('peace-label', !ep.ally && dipStatus(ep.faction) === 'peace');
     if (!show) {
@@ -2869,6 +2998,17 @@ export function createCampaign(opts = {}) {
     const sp = ep.speedNow || 0;
     const sf = clamp(sp / 5, 0, 1);
     ep.phase += dt * (3 + sp * 1.15);
+    const show = ep.alive && (ep.ally || ep.seen !== false);
+    const atSea = show && inSeaWater(ep.x, ep.z);
+    const boat = atSea ? warbandBoatModel(ep) : ep._boat;
+    if (boat) boat.visible = atSea;
+    m.root.visible = show && !atSea;
+    ep.ring.visible = show && !atSea;
+    if (atSea) {
+      boat.position.set(ep.x, 0.1 + Math.sin(ep.phase * 0.6) * 0.08, ep.z);
+      boat.rotation.y = ep.yaw;
+      boat.rotation.z = Math.sin(ep.phase * 0.5) * 0.03;
+    }
     const amp = 0.06 + 0.6 * sf;
     const offs = [0, Math.PI, Math.PI, 0];
     for (let i = 0; i < 4; i += 1) m.legs[i].rotation.x = Math.sin(ep.phase + offs[i]) * amp;
@@ -3107,6 +3247,7 @@ export function createCampaign(opts = {}) {
         contracts: { active: contracts.active.map((c) => ({ ...c })), seq: contracts.seq },
         diplomacy: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...dip[f] }])),
         rivalDiplomacy: Object.fromEntries(Object.entries(rivalDip).map(([k, v]) => [k, { ...v }])),
+        fleets: Object.fromEntries(Object.entries(fleets).map(([f, v]) => [f, { ...v }])),
         skills: { level: skills.level, xp: skills.xp, points: skills.points, ranks: { ...skills.ranks } },
         courtship: Object.fromEntries(DIP_FACTIONS.map((f) => [f, { ...court[f] }])),
         letters: { seq: letters.seq, items: letters.items.map((l) => ({ ...l })) },
@@ -3205,6 +3346,21 @@ export function createCampaign(opts = {}) {
       if (typeof s.relation === 'number') p.relation = clamp(s.relation, RIVAL_DIPLOMACY_RULES.minRelation, RIVAL_DIPLOMACY_RULES.maxRelation);
       if (typeof s.sinceDay === 'number') p.sinceDay = s.sinceDay;
       if (typeof s.warDay === 'number') p.warDay = s.warDay;
+    }
+    // War fleets. Older saves have none; boats start building again when a war needs them.
+    resetFleets();
+    if (data.fleets && typeof data.fleets === 'object') {
+      for (const f of [PLAYER_FACTION, ...DIP_FACTIONS]) {
+        const sf = data.fleets[f];
+        if (!sf || typeof sf !== 'object') continue;
+        const port = sf.portId ? byId.get(sf.portId) : null;
+        fleets[f] = {
+          orderDay: Math.max(1, Math.floor(sf.orderDay || 1)),
+          readyDay: Math.max(1, Math.floor(sf.readyDay || 1)),
+          portId: port && port.port ? port.id : null,
+          saidReady: !!sf.saidReady,
+        };
+      }
     }
     // Skills, courtship, tournament and siege camp. Older saves start fresh.
     resetSkills();
@@ -3686,6 +3842,7 @@ export function createCampaign(opts = {}) {
     }
     resetDiplomacy();
     resetRivalDiplomacy();
+    resetFleets();
     resetCrowns();
     removeExtraWarbands();
     resetLordLoyalty();
@@ -3955,8 +4112,9 @@ export function createCampaign(opts = {}) {
     const step = Math.min(speed * dt, dist);
     const nx = clamp(ep.x + (dx / dist) * step, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
     const nz = clamp(ep.z + (dz / dist) * step, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
-    // No war party or caravan sails: the open sea stops them at the shore.
-    if (inSeaWater(nx, nz)) {
+    // Only a warband whose kingdom has boats may cross the open sea. Others stop at the shore.
+    const water = inSeaWater(nx, nz);
+    if (water && !canSailWarband(ep)) {
       ep.speedNow = 0;
       return;
     }
@@ -3964,7 +4122,7 @@ export function createCampaign(opts = {}) {
     ep.z = nz;
     const wantYaw = Math.atan2(dx, dz);
     ep.yaw += clamp(wrapAngle(wantYaw - ep.yaw), -4 * dt, 4 * dt);
-    ep.speedNow = speed;
+    ep.speedNow = water ? speed * WAR_FLEET_RULES.seaSpeedMul : speed;
   }
   // A rival warband of another kingdom near this one, if any.
   function nearestRival(w, range) {
@@ -3972,7 +4130,7 @@ export function createCampaign(opts = {}) {
     let bd = range;
     for (const o of warbands()) {
       if (o === w || !o.alive || !factionsAtWar(w.faction, o.faction) || o.state === 'siege') continue;
-      if (!sameLand(w.x, w.z, o.x, o.z)) continue;
+      if (!partiesMeet(w, o)) continue;
       const d = Math.hypot(o.x - w.x, o.z - w.z);
       if (d < bd) {
         bd = d;
@@ -4017,7 +4175,7 @@ export function createCampaign(opts = {}) {
       let bd = CAPITAL_AID_RANGE;
       for (const q of places) {
         if (q.kind !== 'town' || q.owner !== PLAYER_FACTION) continue;
-        if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
+        if (!canReachPoint(ep, q.x, q.z)) continue;
         if (!enemyParties.some((e) => e.alive && e.state === 'siege' && e.targetId === q.id)) continue;
         const d = Math.hypot(q.x - ep.x, q.z - ep.z);
         if (d <= bd) {
@@ -4051,7 +4209,7 @@ export function createCampaign(opts = {}) {
     for (const o of warbands()) {
       if (o === ep || !o.alive || o.state === 'siege') continue;
       if (!factionsAtWar(ep.faction, o.faction) || isFriendlyWarband(o)) continue;
-      if (!sameLand(ep.x, ep.z, o.x, o.z)) continue;
+      if (!partiesMeet(ep, o)) continue;
       if (!wantsFight(ep, warbandStrength(o))) continue;
       const d = Math.hypot(o.x - ep.x, o.z - ep.z);
       if (d <= ALLY_HUNT_RANGE && d < fd) {
@@ -4069,7 +4227,7 @@ export function createCampaign(opts = {}) {
     let vd = Infinity;
     for (const q of places) {
       if (q.kind !== 'village' || q.owner === PLAYER_FACTION || !factionsAtWar(ep.faction, q.owner) || isRaided(q)) continue;
-      if (!sameLand(ep.x, ep.z, q.x, q.z)) continue;
+      if (!canReachPoint(ep, q.x, q.z)) continue;
       const d = Math.hypot(q.x - ep.x, q.z - ep.z);
       if (d < vd) {
         vd = d;
@@ -4120,9 +4278,9 @@ export function createCampaign(opts = {}) {
     const foes = rivalWarFoes(ep.faction).filter((f) => f !== PLAYER_FACTION);
     if (!foes.length) return;
     let v = ep.targetId ? byId.get(ep.targetId) : null;
-    if (v && (v.kind !== 'village' || !foes.includes(v.owner))) v = null;
+    if (v && (v.kind !== 'village' || !foes.includes(v.owner) || !canReachPoint(ep, v.x, v.z))) v = null;
     if (!v) {
-      const all = places.filter((q) => q.kind === 'village' && foes.includes(q.owner) && q.owner !== PLAYER_FACTION && sameLand(ep.x, ep.z, q.x, q.z));
+      const all = places.filter((q) => q.kind === 'village' && foes.includes(q.owner) && q.owner !== PLAYER_FACTION && canReachPoint(ep, q.x, q.z));
       const fresh = all.filter((q) => !isRaided(q) && !raidedNow(q) && q.id !== ep.lastRaidId);
       const pool = fresh.length ? fresh : all;
       let bd = Infinity;
@@ -4635,12 +4793,12 @@ export function createCampaign(opts = {}) {
         continue;
       }
       let target = ep.targetId ? byId.get(ep.targetId) : null;
-      if (target && (target.owner !== PLAYER_FACTION || !sameLand(ep.x, ep.z, target.x, target.z))) target = null;
+      if (target && (target.owner !== PLAYER_FACTION || !canReachPoint(ep, target.x, target.z))) target = null;
       if (!target) {
         target = null;
         ep.targetId = null;
-        // Only places on the same landmass can be reached: no warband sails the sea.
-        const reach = greyVillages().filter((p) => sameLand(ep.x, ep.z, p.x, p.z));
+        // Only places on the same shore can be reached, or across the sea once the kingdom has boats.
+        const reach = greyVillages().filter((p) => canReachPoint(ep, p.x, p.z));
         if (ep.role === 'lord') {
           const seat = lordTarget(ep);
           // A lord who cannot outnumber a castle's garrison raids villages instead.
@@ -4709,7 +4867,7 @@ export function createCampaign(opts = {}) {
       for (let j = i + 1; j < all.length; j += 1) {
         const b = all[j];
         if (!b.alive || b.state === 'siege' || !factionsAtWar(a.faction, b.faction)) continue;
-        if (!sameLand(a.x, a.z, b.x, b.z)) continue;
+        if (!partiesMeet(a, b)) continue;
         if (Math.hypot(a.x - b.x, a.z - b.z) > RIVAL_CLASH) continue;
         skirmish(a, b);
       }
@@ -4820,6 +4978,7 @@ export function createCampaign(opts = {}) {
       if (!o.alive || o.state === 'siege') continue;
       if (!atWarWithGrey(o.faction)) continue;
       if (o.role === 'outlaw') continue; // lords ride after outlaws only when you order it
+      if (!partiesMeet(w, o)) continue;
       if (!wantsFight(w, warbandStrength(o))) continue;
       const d = Math.hypot(o.x - w.x, o.z - w.z);
       if (d < bd) {
@@ -5047,11 +5206,12 @@ export function createCampaign(opts = {}) {
       }
       ap.huntId = null;
       let v = ap.raidId ? byId.get(ap.raidId) : null;
-      if (!v || v.owner === PLAYER_FACTION) {
+      if (!v || v.owner === PLAYER_FACTION || !atWarWithGrey(v.owner) || !canReachPoint(ap, v.x, v.z)) {
         v = null;
         let bd = Infinity;
         for (const q of places) {
           if (q.kind !== 'village' || q.owner === PLAYER_FACTION || !atWarWithGrey(q.owner)) continue;
+          if (!canReachPoint(ap, q.x, q.z)) continue;
           const d = Math.hypot(q.x - ap.x, q.z - ap.z);
           if (d < bd) {
             bd = d;
@@ -7025,7 +7185,8 @@ export function createCampaign(opts = {}) {
     pair.relation = clamp(Math.min(pair.relation, RD.warNeed), RD.minRelation, RD.maxRelation);
     rouseFaction(a);
     rouseFaction(b);
-    const msg = `${FA.leader} of ${FA.short} and ${FB.leader} of ${FB.short} are at war! Their war parties ride against each other.`;
+    const fleetNotes = updateFleets();
+    const msg = `${FA.leader} of ${FA.short} and ${FB.leader} of ${FB.short} are at war! Their war parties ride against each other.${fleetNotes.length ? ` ${fleetNotes.join(' ')}` : ''}`;
     msgs.push(msg);
     showToast(msg);
     pendingReport = msg;
@@ -7250,9 +7411,10 @@ export function createCampaign(opts = {}) {
     d.relation = clamp(d.relation - R.kingRaidLoss, R.minRelation, R.maxRelation);
     breakRivalAlliancesWith(faction);
     rouseFaction(faction);
+    const fleetNotes = updateFleets();
     const lord = enemyParties.find((e) => e.faction === faction && e.role === 'lord' && e.alive)
       || enemyParties.find((e) => e.faction === faction && e.alive);
-    const canReach = !!(lord && sameLand(lord.x, lord.z, v.x, v.z));
+    const canReach = !!(lord && (sameLand(lord.x, lord.z, v.x, v.z) || fleetReady(faction)));
     if (lord && canReach) {
       lord.targetId = v.id;
       lord.state = 'march';
@@ -7262,7 +7424,7 @@ export function createCampaign(opts = {}) {
     const wifeNote = !wasMarried ? '' : (wifeStays
       ? ` ${COURTS[faction].lady} stays at your side, loyal to her husband.`
       : ` Your marriage to ${COURTS[faction].lady} is broken.`);
-    const msg = `${F.leader} of ${F.short} breaks the peace and declares war on the Grey!${canReach ? ` His riders are marching to raid ${v.name}.` : ' Their war parties gather on their own shore.'}${wifeNote}`;
+    const msg = `${F.leader} of ${F.short} breaks the peace and declares war on the Grey!${canReach ? ` His riders are marching to raid ${v.name}.` : ' Their war parties gather at the shore while the shipwrights build boats.'}${wifeNote}${fleetNotes.length ? ` ${fleetNotes.join(' ')}` : ''}`;
     sfxc('warn');
     showToast(msg);
     pendingReport = msg;
@@ -7556,12 +7718,14 @@ export function createCampaign(opts = {}) {
     d.relation = clamp(d.relation - (brokeAlliance ? 35 : 20) - (married && !wifeStays ? COURTSHIP_RULES.warBreakLoss : 0), R.minRelation, R.maxRelation);
     breakRivalAlliancesWith(faction);
     rouseFaction(faction);
+    const fleetNotes = updateFleets();
     const wifeNote = !married ? '' : (wifeStays
       ? ` ${COURTS[faction].lady} stays at your side, loyal to her husband.`
       : ` Your marriage to ${COURTS[faction].lady} is broken.`);
     const msg = (brokeAlliance
       ? `You broke the alliance with ${F.short} and declared war! Their war parties ride against you again.`
       : `You declared war on ${F.short}! Their war parties ride out again, and their villages and castle are open to raid and storm.`) +
+      (fleetNotes.length ? ` ${fleetNotes.join(' ')}` : '') +
       wifeNote;
     sfxc('warn');
     diplomacySay(msg);
@@ -10564,6 +10728,10 @@ export function createCampaign(opts = {}) {
     // 7a. A rival king at low favour may try to break the peace by raiding a village.
     const kingNotes = kingRaidAttempts();
     if (kingNotes.length) parts.push(kingNotes.join(' '));
+    // 7a1. Kingdoms at war across the sea build boats at a port town; finished boats let
+    // their war parties and your lords cross to the far shore.
+    const fleetNotes = updateFleets();
+    if (fleetNotes.length) parts.push(fleetNotes.join(' '));
     // 7b. The courier delivers letters and replies; a rival king may write to ask for talks.
     const courierNotes = processCourierDay();
     if (courierNotes.length) {
@@ -11716,7 +11884,7 @@ export function createCampaign(opts = {}) {
         d.status = patch.status;
         d.sinceDay = day;
         if (patch.status === 'peace' || patch.status === 'alliance') calmFactionParties(faction);
-        if (patch.status === 'war') { rouseFaction(faction); resetFinalePeace(); }
+        if (patch.status === 'war') { rouseFaction(faction); resetFinalePeace(); updateFleets(); }
       }
       if (typeof patch.relation === 'number') d.relation = clamp(patch.relation, DIPLOMACY_RULES.minRelation, DIPLOMACY_RULES.maxRelation);
       if (typeof patch.gold === 'number') army.gold = Math.max(0, Math.floor(patch.gold));
@@ -11742,6 +11910,7 @@ export function createCampaign(opts = {}) {
         if (patch.status === 'war') {
           rouseFaction(a);
           rouseFaction(b);
+          updateFleets();
         } else {
           calmFactionParties(a);
           calmFactionParties(b);
@@ -11754,6 +11923,9 @@ export function createCampaign(opts = {}) {
     },
     // Test helper: run one day of rival-to-rival diplomacy at once.
     stepRivalDiplomacy: () => updateRivalDiplomacy(),
+    // Test helpers: read the war fleets, or check for new boats at once.
+    fleets: () => Object.fromEntries(Object.entries(fleets).map(([f, v]) => [f, { ...v, ready: fleetReady(f), building: fleetBuilding(f) }])),
+    stepFleets: () => updateFleets(),
     // Test helper: schedule (or clear) a rival tournament or feast at once.
     setRivalEvent: (f, patch) => {
       if (!DIP_FACTIONS.includes(f)) return null;

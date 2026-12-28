@@ -798,6 +798,15 @@ export const BOAT_RULES = {
   desc: 'A strong boat with a sail. With it you can cross the eastern sea to the forest kingdom of Sylvanor.',
 };
 
+// War fleets. When a kingdom (or the Grey's lords) goes to war with a foe on the far
+// side of the eastern sea, its shipwrights build boats at a port town. After a few days
+// its war parties can sail across the sea.
+export const WAR_FLEET_RULES = {
+  buildDays: 2, // days the shipwrights need to launch boats for the war parties
+  seaSpeedMul: 0.85, // boats move a little slower than riders on land
+  fallbackPort: 'port-blackwater', // shipyard used if a kingdom holds no port town of its own
+};
+
 // Merchant caravans: one for each rival kingdom rolls between towns with goods to sell.
 // Meet a caravan on the road to trade, escort it to its next town for a fee, or rob it.
 export const CARAVAN_RULES = {

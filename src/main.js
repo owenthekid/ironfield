@@ -3996,6 +3996,12 @@ window.__ironfield = {
   campaignStepRivalDiplomacy() {
     return campaign ? campaign.stepRivalDiplomacy() : null;
   },
+  campaignFleets() {
+    return campaign ? campaign.fleets() : null;
+  },
+  campaignStepFleets() {
+    return campaign ? campaign.stepFleets() : null;
+  },
   campaignAdvanceDays(days) {
     return campaign ? campaign.advanceDays(days) : null;
   },
