@@ -2279,6 +2279,64 @@ function resolveCollisions() {
 }
 
 // ------------------------------------------------------------ Camera
+// The eye point the camera looks from when it checks for walls in the way.
+const CAMERA_EYE = 2.2;
+
+// The fighting pit's ring wall, seen from inside the pit. Returns the fraction of the line
+// before it meets the wall, or 1 when the wall is not in the way or the camera goes over it.
+function pitCameraClip(ax, ay, az, bx, by, bz) {
+  const R = PIT_RADIUS + 0.9;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const a = dx * dx + dz * dz;
+  if (a < 1e-9) return 1;
+  const b = 2 * (ax * dx + az * dz);
+  const c = ax * ax + az * az - R * R;
+  const disc = b * b - 4 * a * c;
+  if (disc <= 0) return 1;
+  const t = (-b + Math.sqrt(disc)) / (2 * a);
+  if (t <= 0 || t >= 1) return 1;
+  if (ay + (by - ay) * t >= 3.9) return 1;
+  return t;
+}
+
+// Keep the camera on the player's side of every wall. If a castle wall, the keep, a tower or
+// the pit wall crosses the line from the player's head to the camera, bring the camera in
+// front of the wall and raise it over the player's head, so the player and the fight ahead
+// stay in view.
+function clearCameraLine(wx, wy, wz, gy) {
+  const ax = player.pos.x;
+  const ay = gy + CAMERA_EYE + player.jumpY * 0.55;
+  const az = player.pos.z;
+  const clearOfWalls = (bx, by, bz) => {
+    let t = 1;
+    if (castle) t = Math.min(t, castle.cameraClip(ax, ay, az, bx, by, bz));
+    if (pitGroup) t = Math.min(t, pitCameraClip(ax, ay, az, bx, by, bz));
+    return t;
+  };
+  const t = clearOfWalls(wx, wy, wz);
+  if (t >= 1) return { x: wx, y: wy, z: wz, ahead: 0 };
+  const dx = wx - ax;
+  const dz = wz - az;
+  const hlen = Math.hypot(dx, dz) || 1;
+  const ux = dx / hlen; // the way behind the player, toward the wall
+  const uz = dz / hlen;
+  // How pressed against the wall the player is: 0 at the far side, 1 right against it.
+  const k = Math.min(1, (1 - t) * 4);
+  const back = Math.max(0.35, t * hlen - 0.45 * k);
+  const height = Math.max(wy, ay + 2.4 * k);
+  const cx = ax + ux * back;
+  const cz = az + uz * back;
+  // The camera rises over the player's head and looks further ahead, so the fight stays
+  // in view with the player at the bottom of the screen.
+  if (clearOfWalls(cx, height, cz) >= 1) return { x: cx, y: height, z: cz, ahead: 2.0 * k };
+  // No clear spot: stay in front of the wall, above the player's head.
+  let py = ay + (wy - ay) * t;
+  const lift = ay + (1 - t) * 4.2;
+  if (py < lift) py = lift;
+  return { x: cx, y: py, z: cz, ahead: 0 };
+}
+
 function snapCamera() {
   if (!player) return;
   camYawOffset = 0;
@@ -2288,11 +2346,17 @@ function snapCamera() {
   const dist = mounted ? 7.8 : 5.6;
   const height = mounted ? 3.6 : 2.6;
   const gy = (terrain ? terrain.groundY(player.pos.x, player.pos.z) : 0) + rampHeightAt(player.pos.x, player.pos.z);
-  camPos.set(player.pos.x - Math.sin(yaw) * dist, height + camPitch * 6.5 + gy, player.pos.z - Math.cos(yaw) * dist);
+  const view = clearCameraLine(
+    player.pos.x - Math.sin(yaw) * dist,
+    height + camPitch * 6.5 + gy,
+    player.pos.z - Math.cos(yaw) * dist,
+    gy
+  );
+  camPos.set(view.x, view.y, view.z);
   camera.position.copy(camPos);
   camera.fov = 58;
   camera.updateProjectionMatrix();
-  const ahead = mounted ? 1.7 : 1.0;
+  const ahead = (mounted ? 1.7 : 1.0) + view.ahead;
   camera.lookAt(player.pos.x + Math.sin(yaw) * ahead, (mounted ? 2.35 : 1.5) + gy, player.pos.z + Math.cos(yaw) * ahead);
 }
 
@@ -2362,14 +2426,15 @@ function updateCamera(dt) {
   camPos.y += (ty - camPos.y) * k;
   camPos.z += (tz - camPos.z) * k;
 
+  const view = clearCameraLine(camPos.x, camPos.y, camPos.z, gy);
   shake = Math.max(0, shake - dt * 2.2);
   const sh = shake * shake;
   camera.position.set(
-    camPos.x + (Math.random() - 0.5) * sh * 1.5,
-    camPos.y + (Math.random() - 0.5) * sh * 1.5,
-    camPos.z + (Math.random() - 0.5) * sh * 1.5
+    view.x + (Math.random() - 0.5) * sh * 1.5,
+    view.y + (Math.random() - 0.5) * sh * 1.5,
+    view.z + (Math.random() - 0.5) * sh * 1.5
   );
-  const ahead = mounted ? 1.7 : 1.0;
+  const ahead = (mounted ? 1.7 : 1.0) + view.ahead;
   camera.lookAt(
     player.pos.x + Math.sin(player.yaw) * ahead,
     (mounted ? 2.35 : 1.5) + player.jumpY * 0.55 + gy,
@@ -3759,6 +3824,9 @@ window.__ironfield = {
   },
   get look() {
     return { camYawOffset, camPitch };
+  },
+  get camera() {
+    return { x: +camera.position.x.toFixed(2), y: +camera.position.y.toFixed(2), z: +camera.position.z.toFixed(2), fov: +camera.fov.toFixed(1) };
   },
   get captain() {
     if (!redCaptain) return null;

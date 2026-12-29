@@ -30,6 +30,51 @@ const WALLS = [
 ];
 const GATE_BOX = { x1: -4, x2: 4, z1: -19, z2: -17 };
 
+// Solid blocks that can stand between the player and the camera, with their heights above
+// the castle base: curtain walls, gatehouse towers, the keep, corner towers and the keep
+// tower. The gate, the breach plug and the lintel over the gateway are handled separately.
+const CAMERA_BLOCKS = WALLS.map((b, i) => ({
+  ...b, y1: 0,
+  y2: i === 8 ? 9.1 : (i === 6 || i === 7) ? 9.8 : 5.5,
+})).concat([
+  { x1: -25.4, x2: -18.6, z1: -21.4, z2: -14.6, y1: 0, y2: 10.4 }, // corner towers
+  { x1: 18.6, x2: 25.4, z1: -21.4, z2: -14.6, y1: 0, y2: 10.4 },
+  { x1: -25.4, x2: -18.6, z1: -55.4, z2: -48.6, y1: 0, y2: 10.4 },
+  { x1: 18.6, x2: 25.4, z1: -55.4, z2: -48.6, y1: 0, y2: 10.4 },
+  { x1: -2.4, x2: 2.4, z1: -47.0, z2: -42.2, y1: 0, y2: 20.4 }, // tall tower on the keep
+  { x1: -4.3, x2: 4.3, z1: -19.4, z2: -16.6, y1: 4.2, y2: 6.6 }, // lintel over the gateway
+]);
+const GATE_CAMERA_BOX = { ...GATE_BOX, y1: 0, y2: 4.4 };
+const BREACH_CAMERA_BOX = { ...BREACH_BOX, y1: 0, y2: 5.2 };
+
+// Where a line first enters a solid box: the fraction (0..1) of the line, or 1 when it misses.
+function rayBoxT(ox, oy, oz, dx, dy, dz, b) {
+  let t0 = 0;
+  let t1 = 1;
+  const slabs = [
+    [ox, dx, b.x1, b.x2],
+    [oy, dy, b.y1, b.y2],
+    [oz, dz, b.z1, b.z2],
+  ];
+  for (const [o, d, lo, hi] of slabs) {
+    if (Math.abs(d) < 1e-9) {
+      if (o < lo || o > hi) return 1;
+      continue;
+    }
+    let near = (lo - o) / d;
+    let far = (hi - o) / d;
+    if (near > far) {
+      const tmp = near;
+      near = far;
+      far = tmp;
+    }
+    if (near > t0) t0 = near;
+    if (far < t1) t1 = far;
+    if (t0 > t1) return 1;
+  }
+  return t0;
+}
+
 function flagTexture(f) {
   const c = document.createElement('canvas');
   c.width = 96;
@@ -309,6 +354,7 @@ export function buildCastle(scene, faction, opts = {}) {
 
   const castle = {
     group,
+    baseY,
     gateOpen: false,
     gateFall: 0,
     breached: false,
@@ -373,6 +419,24 @@ export function buildCastle(scene, faction, opts = {}) {
         if (!this.gateOpen && x > GATE_BOX.x1 && x < GATE_BOX.x2 && z > GATE_BOX.z1 && z < GATE_BOX.z2) return true;
       }
       return false;
+    },
+
+    // The part of the line from the player to the camera that stays clear of the castle:
+    // the fraction (0..1) before the line first meets a wall, the keep or a tower.
+    cameraClip(ax, ay, az, bx, by, bz) {
+      const oy = ay - baseY;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dz = bz - az;
+      let best = 1;
+      const test = (b) => {
+        const t = rayBoxT(ax, oy, az, dx, dy, dz, b);
+        if (t < best) best = t;
+      };
+      for (const b of CAMERA_BLOCKS) test(b);
+      if (!this.breached && !this.rampOpen) test(BREACH_CAMERA_BOX);
+      if (!this.gateOpen) test(GATE_CAMERA_BOX);
+      return best;
     },
 
     // Inside the courtyard (walls included).
