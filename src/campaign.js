@@ -143,6 +143,8 @@ const ENEMY_SIGHT_RANGE = 105; // enemy war parties are hidden beyond this dista
 const SETTLEMENT_SIGHT_RANGE = 62; // your own towns and lords also spot parties this close
 const SAVE_KEY = 'ironfield-campaign-v3';
 const SAVE_VERSION = 3;
+// Version of the rival castle garrison table. Older saves raise their rival town garrisons once.
+const GARRISON_VERSION = 2;
 const XP_LEVEL_BASE = 100; // experience for level 2
 const XP_LEVEL_STEP = 60; // extra experience for each level after that
 const TOURNAMENT_ENTRY = 20; // gold to enter a tournament
@@ -3200,6 +3202,7 @@ export function createCampaign(opts = {}) {
     try {
       const data = {
         v: SAVE_VERSION,
+        garrisonVersion: GARRISON_VERSION,
         day,
         dayTime,
         speed: campSpeed,
@@ -3620,6 +3623,16 @@ export function createCampaign(opts = {}) {
       }
       applyPlaceLook(p);
     }
+    // Saves from before the stronger rival garrisons give each rival town its new garrison once.
+    let garrisonChanged = false;
+    if (data.garrisonVersion !== GARRISON_VERSION) {
+      for (const p of places) {
+        if (p.kind === 'town' && p.owner !== PLAYER_FACTION) {
+          p.garrison = capitalGarrisonFor(p.owner);
+          garrisonChanged = true;
+        }
+      }
+    }
     for (const se of data.enemies || []) {
       const ep = enemyParties.find((e) => e.id === se.id);
       if (!ep) continue;
@@ -3805,6 +3818,7 @@ export function createCampaign(opts = {}) {
     defeatOpen = !!data.defeatOpen;
     defeatBy = data.defeatBy || '';
     updateWarbandVisibility();
+    if (garrisonChanged) save();
     return true;
   }
   // Start a fresh campaign. The player may pick a starting weapon: sword, axe, warhammer or bow.

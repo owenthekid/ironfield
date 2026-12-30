@@ -284,15 +284,15 @@ export const VILLAGE_MILITIA = {
   normark: { foot: 11, archer: 3, rider: 4 },
 };
 export const CAPITAL_GARRISON = {
-  atland: { foot: 24, archer: 28, rider: 10 },
-  azarath: { foot: 34, archer: 10, rider: 16 },
-  grey: { foot: 26, archer: 18, rider: 14 },
-  sahra: { foot: 28, archer: 12, rider: 22 },
-  sylvanor: { foot: 20, archer: 26, rider: 12 },
-  normark: { foot: 30, archer: 10, rider: 18 },
+  atland: { foot: 36, archer: 56, rider: 12 },
+  azarath: { foot: 50, archer: 32, rider: 18 },
+  grey: { foot: 40, archer: 40, rider: 16 },
+  sahra: { foot: 40, archer: 32, rider: 26 },
+  sylvanor: { foot: 30, archer: 54, rider: 12 },
+  normark: { foot: 46, archer: 32, rider: 20 },
 };
 // How many defenders of a castle can stand on the walls as archers (at most).
-export const WALL_ARCHER_MAX = 12;
+export const WALL_ARCHER_MAX = 18;
 
 // Settlement income and militia. Tax is paid each day to the owner. A town's garrison is
 // large and grows every day; a village keeps only a few militia. garrisonMax is the most

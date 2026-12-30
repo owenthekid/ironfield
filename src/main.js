@@ -562,9 +562,13 @@ function addLineSpawns(spawns, formation, anchor, team, counts) {
 // Wall archers stand on the battlements: over the gatehouse gate and along the front wall.
 const WALL_SLOTS = [
   { x: -2.6, y: 5.8, z: -18.5 }, { x: 0, y: 5.8, z: -18.5 }, { x: 2.6, y: 5.8, z: -18.5 },
+  { x: -4.4, y: 5.48, z: -17.5 }, { x: 4.4, y: 5.48, z: -17.5 },
   { x: -6.4, y: 5.48, z: -17.5 }, { x: 6.4, y: 5.48, z: -17.5 },
+  { x: -8.45, y: 5.48, z: -17.5 }, { x: 8.45, y: 5.48, z: -17.5 },
   { x: -10.5, y: 5.48, z: -17.5 }, { x: 10.5, y: 5.48, z: -17.5 },
+  { x: -12.5, y: 5.48, z: -17.5 }, { x: 12.5, y: 5.48, z: -17.5 },
   { x: -14.5, y: 5.48, z: -17.5 }, { x: 14.5, y: 5.48, z: -17.5 },
+  { x: -16.35, y: 5.48, z: -17.5 }, { x: 16.35, y: 5.48, z: -17.5 },
   { x: -18.2, y: 5.48, z: -17.5 }, { x: 18.2, y: 5.48, z: -17.5 },
 ];
 const EMPTY_LOADOUT = { damageMul: 1, hpBonus: 0, reachBonus: 0, swingMul: 1, knockMul: 1, moveMul: 1 };
